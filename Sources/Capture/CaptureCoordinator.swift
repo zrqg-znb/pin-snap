@@ -296,6 +296,10 @@ final class CaptureCoordinator {
 
     func autotestPaletteStability() -> String { editorWindow?.autotestPaletteStability() ?? "no-editor" }
 
+    func autotestShapeGeometry() -> String { editorWindow?.autotestShapeGeometry() ?? "no-editor" }
+
+    func autotestShapeToolbar() -> String { editorWindow?.autotestShapeToolbar() ?? "no-editor" }
+
     func beginRegionCaptureForTest(_ rect: NSRect, screenIndex: Int = 0) {
         let screens = NSScreen.screens
         guard screens.indices.contains(screenIndex) else { return }

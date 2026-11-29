@@ -98,6 +98,10 @@ final class CaptureEditorWindow: NSWindow {
 
     func autotestPaletteStability() -> String { editor.autotestPaletteStability() }
 
+    func autotestShapeGeometry() -> String { editor.autotestShapeGeometry() }
+
+    func autotestShapeToolbar() -> String { editor.autotestShapeToolbar() }
+
     func dumpViewBitmap(to path: String) -> String { return editor.dumpSelectionView(to: path) }
 
     func closeSilently() {
@@ -305,6 +309,40 @@ private final class StyleLineButton: StyleChoiceButton {
     }
 }
 
+private final class StyleShapeButton: StyleChoiceButton {
+    let shape: ShapeKind
+
+    init(shape: ShapeKind, target: AnyObject?, action: Selector) {
+        self.shape = shape
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .regularSquare
+        self.target = target
+        self.action = action
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        toolTip = shape.title
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawSelectionBackground(in: bounds.insetBy(dx: 1, dy: 1), radius: 6)
+        let rect = bounds.insetBy(dx: 7, dy: 8)
+        let path: NSBezierPath
+        switch shape {
+        case .rectangle:
+            path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
+        case .ellipse:
+            path = NSBezierPath(ovalIn: rect)
+        }
+        path.lineWidth = 1.4
+        NSColor.labelColor.withAlphaComponent(isEnabled ? 0.82 : 0.25).setStroke()
+        path.stroke()
+    }
+}
+
 private final class StyleFontButton: StyleChoiceButton {
     let fontSize: CGFloat
 
@@ -373,7 +411,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     private var resizeInitialSelection: NSRect?
     private var annotations: [Annotation] = []
     private var redoStack: [Annotation] = []
-    private var tool: AnnotationTool = .rectangle
+    private var tool: AnnotationTool = .shape
+    /// 形状工具当前使用的子类型；切换形状不会让主工具栏变宽。
+    private var shapeKind: ShapeKind = .rectangle
     private var activePoints: [NSPoint] = []
     private var draftRect: NSRect?
     private var draftArrow: (start: NSPoint, end: NSPoint)?
@@ -399,10 +439,14 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     private let inlineLineGroup = NSStackView()
     private let inlineColorGroup = NSStackView()
     private let inlineFontGroup = NSStackView()
+    private let inlineShapeGroup = NSStackView()
     private var inlineColorButtons: [StyleSwatchButton] = []
     private var inlineLineButtons: [StyleLineButton] = []
     private var inlineFontButtons: [StyleFontButton] = []
+    private var inlineShapeButtons: [StyleShapeButton] = []
     private var toolButtons: [ToolbarButton] = []
+    /// 形状工具按钮：图标跟随当前子形状，用户扫一眼就知道会画什么。
+    private var shapeToolButton: ToolbarButton?
     /// 主栏只放工具和动作；样式放在下方二级栏，避免主栏被拉得很宽。
     private var toolbarBuilt = false
     // 色板顺序：红、橙、绿、蓝、黑、白。
@@ -587,6 +631,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                                        action: #selector(selectTool(_:)),
                                        role: .tool)
             button.tag = item.rawValue
+            if item == .shape {
+                shapeToolButton = button
+                button.toolTip = "形状（再点一次切换矩形/椭圆）"
+            }
             toolButtons.append(button)
             stack.addArrangedSubview(button)
         }
@@ -648,7 +696,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             return presetColors.firstIndex(where: { $0.isEqual(color) }).map { names[$0] } ?? "自定"
         }
 
-        for group in [inlineLineGroup, inlineColorGroup, inlineFontGroup] {
+        for group in [inlineLineGroup, inlineColorGroup, inlineFontGroup, inlineShapeGroup] {
             group.orientation = .horizontal
             group.alignment = .centerY
             group.spacing = 1
@@ -667,6 +715,12 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             inlineFontButtons.append(control)
             inlineFontGroup.addArrangedSubview(control)
         }
+        for shape in ShapeKind.allCases {
+            let control = StyleShapeButton(shape: shape, target: self, action: #selector(selectShapeKind(_:)))
+            control.tag = shape.rawValue
+            inlineShapeButtons.append(control)
+            inlineShapeGroup.addArrangedSubview(control)
+        }
         for (index, color) in presetColors.enumerated() {
             let control = StyleSwatchButton(color: color, target: self, action: #selector(selectColor(_:)))
             control.tag = index
@@ -675,11 +729,18 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             inlineColorGroup.addArrangedSubview(control)
         }
 
-        // 尺度组与颜色组之间留一条细分隔线；颜色始终可见。
+        // 形状只在选择“形状”工具时出现；其它工具保持原来紧凑的二级栏。
+        stack.addArrangedSubview(inlineShapeGroup)
         stack.addArrangedSubview(inlineLineGroup)
         stack.addArrangedSubview(inlineFontGroup)
-        stack.addArrangedSubview(separator())
+        let divider = separator()
+        stack.addArrangedSubview(divider)
         stack.addArrangedSubview(inlineColorGroup)
+        // 线宽图标本身就是短横线，跟分隔线挨太近会被当成第四个线宽档位。
+        stack.setCustomSpacing(8, after: inlineShapeGroup)
+        stack.setCustomSpacing(8, after: inlineLineGroup)
+        stack.setCustomSpacing(8, after: inlineFontGroup)
+        stack.setCustomSpacing(8, after: divider)
     }
 
     private func toolbarButton(_ symbol: String, tooltip: String, action: Selector, role: ToolbarButton.Role) -> ToolbarButton {
@@ -721,6 +782,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         }
         inlineLineGroup.isHidden = tool == .text
         inlineFontGroup.isHidden = tool != .text
+        inlineShapeGroup.isHidden = tool != .shape
         inlineColorGroup.isHidden = false
         for (index, button) in inlineColorButtons.enumerated() {
             button.isSelected = presetColors.indices.contains(index) && presetColors[index].isEqual(annotationColor)
@@ -731,6 +793,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         for (index, button) in inlineFontButtons.enumerated() {
             button.isSelected = presetTextSizes.indices.contains(index) && presetTextSizes[index] == annotationTextFontSize
         }
+        for button in inlineShapeButtons {
+            button.isSelected = button.tag == shapeKind.rawValue
+        }
+        refreshShapeToolIcon()
         if let undoButton = toolbarStack.arrangedSubviews.compactMap({ $0 as? ToolbarButton }).first(where: { $0.identifier?.rawValue == "undo" }) {
             undoButton.isEnabled = !annotations.isEmpty
         }
@@ -758,6 +824,28 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         annotationTextFontSize = presetTextSizes[sender.tag]
         refreshToolbarState()
         needsDisplay = true
+    }
+
+    @objc private func selectShapeKind(_ sender: NSButton) {
+        guard let selected = ShapeKind(rawValue: sender.tag) else { return }
+        shapeKind = selected
+        refreshToolbarState()
+        needsDisplay = true
+    }
+
+    /// 形状工具在激活状态下再点一次即可轮换矩形/椭圆，主栏不必变宽。
+    private func cycleShapeKind() {
+        let all = ShapeKind.allCases
+        guard let index = all.firstIndex(of: shapeKind) else { return }
+        shapeKind = all[(index + 1) % all.count]
+    }
+
+    private func refreshShapeToolIcon() {
+        guard let button = shapeToolButton else { return }
+        let configuration = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+        button.image = NSImage(systemSymbolName: shapeKind.symbol, accessibilityDescription: shapeKind.title)?
+            .withSymbolConfiguration(configuration)
+        button.toolTip = "形状：\(shapeKind.title)（再点一次切换）"
     }
 
     /// 工具栏 OCR：识别当前选区并打开结果窗口，不自动改写剪贴板。
@@ -890,16 +978,12 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                                     samplerOrigin: selection.origin, scale: scale)
         }
         if let draftRect {
-            let inset = annotationLineWidth / 2
-            let rect = draftRect.insetBy(dx: inset, dy: inset).integral
+            let rect = draftRect.integral
             if rect.width > 0, rect.height > 0 {
-                let path = NSBezierPath(roundedRect: rect,
-                                        xRadius: min(4, rect.width / 5),
-                                        yRadius: min(4, rect.height / 5))
-                path.lineWidth = annotationLineWidth
-                path.lineJoinStyle = .round
+                // 预览必须和最终产物同一几何：椭圆工具拖拽时就得是椭圆，不能画成矩形。
+                let previewShape: ShapeKind = tool == .shape ? shapeKind : .rectangle
                 annotationColor.setStroke()
-                path.stroke()
+                AnnotationRenderer.shapePath(previewShape, in: rect, lineWidth: annotationLineWidth).stroke()
             }
         }
         if let draftArrow {
@@ -1017,7 +1101,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             needsDisplay = true
         case .text:
             presentTextField(at: point)
-        case .rectangle, .mosaic:
+        case .shape, .mosaic:
             startPoint = point
             draftRect = NSRect(origin: point, size: .zero)
         case .arrow:
@@ -1047,10 +1131,19 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             guard !activePoints.isEmpty else { return }
             activePoints.append(point)
             needsDisplay = true
-        case .rectangle, .mosaic:
+        case .shape, .mosaic:
             guard let startPoint else { return }
-            draftRect = NSRect(x: min(startPoint.x, point.x), y: min(startPoint.y, point.y),
-                               width: abs(point.x - startPoint.x), height: abs(point.y - startPoint.y))
+            // 形状工具按住 Shift 时约束为正方形 / 正圆，与其他标注工具的习惯一致。
+            var corner = point
+            if tool == .shape, event.modifierFlags.contains(.shift) {
+                let dx = point.x - startPoint.x
+                let dy = point.y - startPoint.y
+                let side = min(abs(dx), abs(dy))
+                corner = NSPoint(x: startPoint.x + (dx < 0 ? -side : side),
+                                 y: startPoint.y + (dy < 0 ? -side : side))
+            }
+            draftRect = NSRect(x: min(startPoint.x, corner.x), y: min(startPoint.y, corner.y),
+                               width: abs(corner.x - startPoint.x), height: abs(corner.y - startPoint.y))
             needsDisplay = true
         case .arrow:
             guard let startPoint else { return }
@@ -1093,9 +1186,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                 redoStack.removeAll()
             }
             activePoints = []
-        case .rectangle, .mosaic:
+        case .shape, .mosaic:
             if let rect = draftRect, rect.width > 3, rect.height > 3 {
-                annotations.append(Annotation(kind: tool == .rectangle ? .rectangle : .mosaic,
+                let kind: AnnotationKind = tool == .shape ? .shape(shapeKind) : .mosaic
+                annotations.append(Annotation(kind: kind,
                                               start: rect.origin,
                                               end: NSPoint(x: rect.maxX, y: rect.maxY),
                                               points: [], color: annotationColor,
@@ -1218,6 +1312,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     /// 点击仅切换工具。样式控件直接固定在同一条工具栏上，不再弹出第二层面板。
     @objc private func selectTool(_ sender: NSButton) {
         guard let selected = AnnotationTool(rawValue: sender.tag) else { return }
+        // 形状工具已经激活时，再点一次就在矩形/椭圆之间切换；首次点击只切换到工具。
+        if selected == .shape, tool == .shape, phase == .editing {
+            cycleShapeKind()
+        }
         tool = selected
         refreshToolbarState()
         positionToolbar()
@@ -1369,7 +1467,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     /// 自测：样式内嵌后，切换颜色不应改变工具栏尺寸或位置。
     func autotestPaletteStability() -> String {
         guard phase == .editing else { return "no-editor" }
-        tool = .rectangle
+        tool = .shape
         refreshToolbarState()
         toolbarPanel.layoutSubtreeIfNeeded()
         let frameBefore = toolbarPanel.frame
@@ -1382,6 +1480,77 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         let dy = abs(frameBefore.minY - frameAfter.minY)
         return "inline=true sameFrame=\(frameBefore == frameAfter) "
             + "posDelta=(\(Int(dx)),\(Int(dy))) stable=\(frameBefore == frameAfter && dx < 0.5 && dy < 0.5)"
+    }
+
+    /// 自测：矩形与椭圆必须是两种真实几何，不能是同一个矩形换个名字。
+    /// 用渲染器自己的路径做判定，避免抗锯齿像素让结论变成玄学。
+    func autotestShapeGeometry() -> String {
+        let box = NSRect(x: 100, y: 100, width: 200, height: 120)
+        let lineWidth: CGFloat = 4
+        let rectPath = AnnotationRenderer.shapePath(.rectangle, in: box, lineWidth: lineWidth)
+        let ellipsePath = AnnotationRenderer.shapePath(.ellipse, in: box, lineWidth: lineWidth)
+
+        let center = NSPoint(x: box.midX, y: box.midY)
+        // 贴住包围盒左上角内侧：矩形描边经过这里，椭圆描边已明显向内收。
+        let corner = NSPoint(x: box.minX + 6, y: box.minY + 6)
+        // 顶边中点：两者都应命中。
+        let topMid = NSPoint(x: box.midX, y: box.minY + 3)
+
+        let rectCorner = rectPath.contains(corner)
+        let ellipseCorner = ellipsePath.contains(corner)
+        let rectCenter = rectPath.contains(center)
+        let ellipseCenter = ellipsePath.contains(center)
+        let rectTop = rectPath.contains(topMid)
+        let ellipseTop = ellipsePath.contains(topMid)
+        let ok = rectCorner && !ellipseCorner && rectCenter && ellipseCenter && rectTop && ellipseTop
+        let kinds = ShapeKind.allCases.map(\.title).joined(separator: "/")
+        return "kinds=\(kinds) rectCorner=\(rectCorner) ellipseCorner=\(ellipseCorner) "
+            + "rectCenter=\(rectCenter) ellipseCenter=\(ellipseCenter) "
+            + "rectTop=\(rectTop) ellipseTop=\(ellipseTop) ok=\(ok)"
+    }
+
+    /// 自测：形状工具在二级栏提供矩形/椭圆，切换不改变主栏与面板宽度。
+    func autotestShapeToolbar() -> String {
+        guard phase == .editing else { return "no-editor" }
+        let previousTool = tool
+        let previousShape = shapeKind
+        defer {
+            tool = previousTool
+            shapeKind = previousShape
+            refreshToolbarState()
+        }
+        tool = .shape
+        refreshToolbarState()
+        toolbarPanel.layoutSubtreeIfNeeded()
+        let widthBefore = toolbarPanel.frame.size
+        let groupVisible = !inlineShapeGroup.isHidden
+        let count = inlineShapeButtons.count
+
+        if inlineShapeButtons.indices.contains(ShapeKind.ellipse.rawValue) {
+            selectShapeKind(inlineShapeButtons[ShapeKind.ellipse.rawValue])
+        }
+        let ellipseSelected = inlineShapeButtons.map(\.isSelected)
+        toolbarPanel.layoutSubtreeIfNeeded()
+        let widthAfter = toolbarPanel.frame.size
+
+        // 再点一次工具按钮应轮换到矩形，验证"重复点击切换"的手感入口。
+        cycleShapeKind()
+        refreshToolbarState()
+        let cycledTo = shapeKind.title
+        let iconName = shapeKind.symbol
+        toolbarPanel.layoutSubtreeIfNeeded()
+
+        let panel = toolbarPanel.bounds
+        let styleFrame = styleStack.frame
+        let leftGap = styleFrame.minX
+        let rightGap = panel.maxX - styleFrame.maxX
+        let centered = abs(leftGap - rightGap) < 1.5
+
+        return "groupVisible=\(groupVisible) buttons=\(count) ellipseSelected=\(ellipseSelected) "
+            + "cycledTo=\(cycledTo) icon=\(iconName) "
+            + "sizeStable=\(widthBefore == widthAfter) size=\(Int(widthAfter.width))x\(Int(widthAfter.height)) "
+            + "style=\(Int(styleFrame.width))x\(Int(styleFrame.height)) "
+            + "gaps=(\(Int(leftGap)),\(Int(rightGap))) centered=\(centered)"
     }
 
     /// 自测：把工具栏视图离屏渲染成 PNG，用于无截屏环境下的视觉回归。
@@ -1402,7 +1571,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     func autotestDumpPalette(text: Bool, to path: String) -> String {
         guard phase == .editing else { return "no-editor" }
         let previousTool = tool
-        tool = text ? .text : .rectangle
+        tool = text ? .text : .shape
         refreshToolbarState()
         defer {
             tool = previousTool
@@ -1669,10 +1838,14 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     func seedTestAnnotations() {
         guard !selection.isEmpty else { return }
         let origin = NSPoint(x: selection.minX + 40, y: selection.minY + 40)
-        annotations.append(Annotation(kind: .rectangle,
+        annotations.append(Annotation(kind: .shape(.rectangle),
                                       start: origin,
                                       end: NSPoint(x: origin.x + 160, y: origin.y + 90),
                                       points: [], color: .systemRed, lineWidth: 3))
+        annotations.append(Annotation(kind: .shape(.ellipse),
+                                      start: NSPoint(x: origin.x + 180, y: origin.y + 90),
+                                      end: NSPoint(x: origin.x + 340, y: origin.y + 190),
+                                      points: [], color: .systemOrange, lineWidth: 3))
         annotations.append(Annotation(kind: .number(1),
                                       start: NSPoint(x: origin.x + 40, y: origin.y + 130),
                                       end: .zero, points: [], color: .systemBlue, lineWidth: 0))

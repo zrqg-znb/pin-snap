@@ -1,7 +1,7 @@
 import Cocoa
 
 enum AnnotationTool: Int, CaseIterable {
-    case rectangle
+    case shape
     case arrow
     case number
     case pen
@@ -10,7 +10,7 @@ enum AnnotationTool: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .rectangle: return "矩形"
+        case .shape: return "形状"
         case .arrow: return "箭头"
         case .number: return "编号"
         case .pen: return "画笔"
@@ -22,7 +22,7 @@ enum AnnotationTool: Int, CaseIterable {
     /// 参考图里的细线图标符号；必须是有效的 SF Symbol，否则图标会是空白。
     var symbol: String {
         switch self {
-        case .rectangle: return "square"
+        case .shape: return "square.on.circle"
         case .arrow: return "arrow.up.right"
         case .number: return "1.circle"
         case .pen: return "pencil.tip"
@@ -32,8 +32,29 @@ enum AnnotationTool: Int, CaseIterable {
     }
 }
 
-enum AnnotationKind {
+/// 描边形状的种类。此处故意单独建模，而不是将椭圆伪装成矩形：
+/// 这样创建、预览、导出、撤销重做使用同一个 AnnotationKind，后续也能自然扩展箭头框等形状。
+enum ShapeKind: Int, CaseIterable {
     case rectangle
+    case ellipse
+
+    var title: String {
+        switch self {
+        case .rectangle: return "矩形"
+        case .ellipse: return "椭圆"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .rectangle: return "rectangle"
+        case .ellipse: return "circle"
+        }
+    }
+}
+
+enum AnnotationKind {
+    case shape(ShapeKind)
     case arrow
     case number(Int)
     case pen
@@ -104,16 +125,11 @@ enum AnnotationRenderer {
                      samplerOrigin: NSPoint,
                      scale: CGFloat) {
         switch annotation.kind {
-        case .rectangle:
+        case .shape(let shape):
             let rect = annotation.bounds.offsetBy(dx: offset.x, dy: offset.y).integral
             guard rect.width > 0, rect.height > 0 else { return }
             annotation.color.setStroke()
-            let path = NSBezierPath(roundedRect: rect.insetBy(dx: annotation.lineWidth / 2, dy: annotation.lineWidth / 2),
-                                    xRadius: min(4, rect.width / 5),
-                                    yRadius: min(4, rect.height / 5))
-            path.lineWidth = annotation.lineWidth
-            path.lineJoinStyle = .round
-            path.stroke()
+            shapePath(shape, in: rect, lineWidth: annotation.lineWidth).stroke()
 
         case .arrow:
             drawArrow(from: NSPoint(x: annotation.start.x + offset.x, y: annotation.start.y + offset.y),
@@ -151,6 +167,25 @@ enum AnnotationRenderer {
         case .mosaic:
             drawMosaic(annotation, offset: offset, sampler: sampler, samplerOrigin: samplerOrigin, scale: scale)
         }
+    }
+
+    /// 形状的描边路径。绘制成品与拖拽预览共用这一份几何，
+    /// 避免出现"预览是矩形、松手变椭圆"的不一致。
+    static func shapePath(_ shape: ShapeKind, in rect: NSRect, lineWidth: CGFloat) -> NSBezierPath {
+        // 半线宽内缩：描边整体落在用户拖出的矩形内部，不会向外溢出。
+        let insetRect = rect.insetBy(dx: lineWidth / 2, dy: lineWidth / 2)
+        let path: NSBezierPath
+        switch shape {
+        case .rectangle:
+            path = NSBezierPath(roundedRect: insetRect,
+                                xRadius: min(4, rect.width / 5),
+                                yRadius: min(4, rect.height / 5))
+        case .ellipse:
+            path = NSBezierPath(ovalIn: insetRect)
+        }
+        path.lineWidth = lineWidth
+        path.lineJoinStyle = .round
+        return path
     }
 
     /// 从起点指向终点的箭头：轴线 + 两侧箭羽，颜色与线宽跟随当前标注样式。

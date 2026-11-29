@@ -107,6 +107,17 @@ enum SelfTest {
             }
             return
         }
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SHAPE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                NSLog("PinSnap shape geometry: \(coordinator.autotestShapeGeometry())")
+                NSLog("PinSnap shape toolbar: \(coordinator.autotestShapeToolbar())")
+                coordinator.autotestSeedAnnotations()
+                NSLog("PinSnap shape export: \(coordinator.autotestExport(to: "/tmp/pinsnap-shape-export.png"))")
+                NSLog("PinSnap shape palette: \(coordinator.autotestDumpPalette(text: false, to: "/tmp/pinsnap-shape-palette.png"))")
+                NSApp.terminate(nil)
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_PALETTE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.6) {
                 NSLog("PinSnap palette stability: \(coordinator.autotestPaletteStability())")
