@@ -28,6 +28,7 @@ final class CaptureEditorWindow: NSWindow {
         backgroundColor = .clear
         hasShadow = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        acceptsMouseMovedEvents = true
         contentView = editor
         editor.onFinish = { [weak self] in self?.finish() }
         editor.onRegionCommitted = { [weak self] rect in self?.onRegionCommitted?(rect) }
@@ -478,6 +479,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     /// 底图落位时暗化层从 0 淡入，避免整屏亮度硬跳变。
     private var dimProgress: CGFloat = 1
     private var dimTimer: Timer?
+    private var magnifierPoint: NSPoint?
+    private let magnifierSize: CGFloat = 128
+    private let magnifierZoom: CGFloat = 6
 
     init(snapshot: CaptureSnapshot, presetSelection: NSRect?, pinController: PinController?, historyStore: ScreenshotHistoryStore?, centeredImage: Bool = false) {
         self.pinController = pinController
@@ -542,6 +546,15 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         if let scale = window?.backingScaleFactor { layer?.contentsScale = scale }
         updateLayerScales()
         needsDisplay = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+                                       owner: self,
+                                       userInfo: nil))
     }
 
     /// 所有手写圆角/边框的 layer 都要按屏幕倍率栅格化，否则 Retina 上圆角是锯齿的。
@@ -964,6 +977,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             NSColor.black.withAlphaComponent(0.35 * dimAlpha).setFill()
             dim.fill()
             drawSelectionChrome()
+            drawMagnifier()
             return
         }
 
@@ -1008,6 +1022,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
 
         drawSelectionChrome()
         drawNotice()
+        drawMagnifier()
     }
 
     /// 转储「净图」时置为 true：跳过描边、尺寸标签、把手等 UI 装饰，
@@ -1027,7 +1042,8 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
         }
 
-        let label = "\(Int(selection.width)) × \(Int(selection.height))"
+        let sizeInPixels = pixelSize(for: selection)
+        let label = "\(sizeInPixels.width) × \(sizeInPixels.height) px"
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.white
@@ -1053,6 +1069,103 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         }
     }
 
+    private func drawMagnifier() {
+        guard phase == .selecting, let point = magnifierPoint, !isPlaceholder else { return }
+        var box = NSRect(x: point.x + 18, y: point.y + 18, width: magnifierSize, height: magnifierSize)
+        if box.maxX > bounds.maxX { box.origin.x = point.x - magnifierSize - 18 }
+        if box.maxY > bounds.maxY { box.origin.y = point.y - magnifierSize - 18 }
+        box.origin.x = min(max(box.minX, 8), max(bounds.width - magnifierSize - 8, 8))
+        box.origin.y = min(max(box.minY, 8), max(bounds.height - magnifierSize - 8, 8))
+
+        let sourceSize = magnifierSize / magnifierZoom
+        let sourceRect = NSRect(x: point.x - sourceSize / 2, y: point.y - sourceSize / 2,
+                                width: sourceSize, height: sourceSize)
+        let context = NSGraphicsContext.current?.cgContext
+        context?.saveGState()
+        NSBezierPath(ovalIn: box).addClip()
+        NSColor.black.withAlphaComponent(0.88).setFill()
+        box.fill()
+        drawMagnifierImage(sourceRect: sourceRect, in: box, context: context)
+        context?.restoreGState()
+
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        let ring = NSBezierPath(ovalIn: box)
+        ring.lineWidth = 2
+        ring.stroke()
+        NSColor.systemRed.setStroke()
+        let cross = NSBezierPath()
+        cross.move(to: NSPoint(x: box.midX - 10, y: box.midY))
+        cross.line(to: NSPoint(x: box.midX + 10, y: box.midY))
+        cross.move(to: NSPoint(x: box.midX, y: box.midY - 10))
+        cross.line(to: NSPoint(x: box.midX, y: box.midY + 10))
+        cross.lineWidth = 1
+        cross.stroke()
+        drawMagnifierInfo(point: point, box: box)
+    }
+
+    /// 直接以 CGImage 像素裁剪绘制放大区域，避免 NSImage 在翻转坐标和 Retina 下再次重采样。
+    private func drawMagnifierImage(sourceRect: NSRect, in box: NSRect, context: CGContext?) {
+        guard let context else { return }
+        let clipped = sourceRect.intersection(baseDrawRect)
+        guard clipped.width > 0, clipped.height > 0 else { return }
+        let pixelsPerPointX = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
+        let pixelsPerPointY = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
+        let local = NSRect(x: clipped.minX - baseDrawRect.minX,
+                           y: clipped.minY - baseDrawRect.minY,
+                           width: clipped.width, height: clipped.height)
+        let crop = CGRect(x: (local.minX * pixelsPerPointX).rounded(),
+                          y: (local.minY * pixelsPerPointY).rounded(),
+                          width: max(1, (local.width * pixelsPerPointX).rounded()),
+                          height: max(1, (local.height * pixelsPerPointY).rounded()))
+        let imageBounds = CGRect(x: 0, y: 0, width: baseCGImage.width, height: baseCGImage.height)
+        guard let image = baseCGImage.cropping(to: crop.intersection(imageBounds)) else { return }
+        let dx = (clipped.minX - sourceRect.minX) * magnifierZoom
+        let dy = (clipped.minY - sourceRect.minY) * magnifierZoom
+        let target = NSRect(x: box.minX + dx, y: box.minY + dy,
+                            width: clipped.width * magnifierZoom,
+                            height: clipped.height * magnifierZoom)
+        context.drawUprightCGImage(image, in: target, quality: .none)
+    }
+
+    private func drawMagnifierInfo(point: NSPoint, box: NSRect) {
+        let metrics = pixelMetrics(at: point)
+        let selectionText: String
+        if selection.width >= 1, selection.height >= 1 {
+            let size = pixelSize(for: selection)
+            selectionText = " · 选区 \(size.width)×\(size.height) px"
+        } else {
+            selectionText = ""
+        }
+        let text = "\(metrics.x), \(metrics.y) px\(selectionText)"
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor.white
+        ]
+        let size = text.size(withAttributes: attributes)
+        var infoBox = NSRect(x: box.midX - size.width / 2 - 7,
+                             y: box.maxY + 6,
+                             width: size.width + 14,
+                             height: size.height + 6)
+        if infoBox.maxY > bounds.maxY { infoBox.origin.y = box.minY - infoBox.height - 6 }
+        infoBox.origin.x = min(max(infoBox.minX, 8), max(bounds.width - infoBox.width - 8, 8))
+        NSColor.black.withAlphaComponent(0.78).setFill()
+        NSBezierPath(roundedRect: infoBox, xRadius: 4, yRadius: 4).fill()
+        text.draw(in: infoBox.insetBy(dx: 7, dy: 3), withAttributes: attributes)
+    }
+
+    private func pixelSize(for rect: NSRect) -> (width: Int, height: Int) {
+        let x = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
+        let y = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
+        return (max(0, Int((rect.width * x).rounded())), max(0, Int((rect.height * y).rounded())))
+    }
+
+    private func pixelMetrics(at point: NSPoint) -> (x: Int, y: Int) {
+        let x = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
+        let y = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
+        return (max(0, Int(((point.x - baseDrawRect.minX) * x).rounded())),
+                max(0, Int(((point.y - baseDrawRect.minY) * y).rounded())))
+    }
+
     private func drawNotice() {
         guard let notice, !suppressChrome else { return }
         let attributes: [NSAttributedString.Key: Any] = [
@@ -1075,9 +1188,21 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         }
     }
 
+    override func mouseMoved(with event: NSEvent) {
+        guard phase == .selecting else { return }
+        magnifierPoint = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        magnifierPoint = nil
+        needsDisplay = true
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if phase == .selecting {
+            magnifierPoint = point
             startPoint = point
             selection = NSRect(origin: point, size: .zero)
             needsDisplay = true
@@ -1161,6 +1286,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         let point = convert(event.locationInWindow, from: nil)
         if phase == .selecting {
             startPoint = nil
+            magnifierPoint = nil
             guard selection.width >= 8, selection.height >= 8 else {
                 selection = .zero
                 needsDisplay = true

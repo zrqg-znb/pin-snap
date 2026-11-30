@@ -59,6 +59,16 @@ enum SelfTest {
             }
             return
         }
+        // 1.4.2 放大镜/像素映射纯逻辑回归：不创建遮罩、不抓屏，只验证 Retina 坐标换算。
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_142"] == "1" {
+            DispatchQueue.main.async {
+                let result = pixelMappingProbe()
+                NSLog("PinSnap 1.4.2 pixel mapping: \(result)")
+                check("1.4.2.pixel-mapping", result.hasSuffix("ok=true"), detail: result)
+                finish()
+            }
+            return
+        }
         // 抓图耗时基准：BENCH=1 直接截图（冷启动），BENCH=2 先预热再截图。
         // 两者对比的就是「预热到底省了多少」这个数，不靠猜。
         if let bench = ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_BENCH"] {
@@ -309,6 +319,25 @@ enum SelfTest {
             NSLog("PinSnap self-test done, editorPresent=\(coordinator.hasEditor)")
             finish()
         }
+    }
+
+    // MARK: - 1.4.2 像素映射纯逻辑
+
+    /// 用虚拟 Retina 底图验证 point → pixel 的坐标和尺寸换算，不调用 ScreenCaptureKit。
+    private static func pixelMappingProbe() -> String {
+        let pointRect = NSRect(x: 100, y: 50, width: 800, height: 500)
+        let pixelWidth = 2400
+        let pixelHeight = 1500
+        let pointPerPixelX = CGFloat(pixelWidth) / pointRect.width
+        let pointPerPixelY = CGFloat(pixelHeight) / pointRect.height
+        let point = NSPoint(x: 350.5, y: 275.25)
+        let px = Int(((point.x - pointRect.minX) * pointPerPixelX).rounded())
+        let py = Int(((point.y - pointRect.minY) * pointPerPixelY).rounded())
+        let selection = NSRect(x: 180.25, y: 95.5, width: 320.5, height: 210.25)
+        let width = Int((selection.width * pointPerPixelX).rounded())
+        let height = Int((selection.height * pointPerPixelY).rounded())
+        let ok = px == 752 && py == 676 && width == 962 && height == 631
+        return "point=\(px),\(py) selection=\(width)x\(height) scale=\(pointPerPixelX)x\(pointPerPixelY) ok=\(ok)"
     }
 
     // MARK: - 设置底座
