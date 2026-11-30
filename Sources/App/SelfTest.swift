@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 import CoreText
 import Vision
 
@@ -7,14 +8,54 @@ enum SelfTest {
         ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST"] == "1"
     }
 
+    private static var failures: [String] = []
+
+    /// 记录一条可判定的断言。strict 模式下失败会让进程以非 0 退出，
+    /// 门禁脚本才能不依赖 grep 日志判断通过与否。
+    static func check(_ name: String, _ ok: Bool, detail: @autoclosure () -> String = "") {
+        if ok {
+            NSLog("PinSnap self-test check: \(name) PASS")
+        } else {
+            failures.append(name)
+            NSLog("PinSnap self-test check: \(name) FAIL \(detail())")
+        }
+    }
+
+    /// 统一的收尾入口：替换原先散落的 NSApp.terminate(nil)。
+    static func finish() {
+        let strict = ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_STRICT"] == "1"
+        NSLog("PinSnap self-test verdict failures=\(failures.count) strict=\(strict)")
+        if strict && !failures.isEmpty {
+            fflush(stderr)
+            exit(2)
+        }
+        NSApp.terminate(nil)
+    }
+
     static func run(coordinator: CaptureCoordinator, service: ScreenCaptureService) {
         guard isEnabled else { return }
+        // 门禁自证：故意失败，strict 下必须以退出码 2 结束。
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SELFTEST_NEGATIVE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                check("negative-control", false, detail: "故意失败")
+                finish()
+            }
+            return
+        }
+        // 设置底座：偏好往返、默认值、变更通知、设置窗口分区。
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SETTINGS"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                settingsProbe()
+                finish()
+            }
+            return
+        }
         // 中文识别率自证：生成一张中文测试卡，跑真实 OCR，按命中条数打分。
         // 不依赖屏幕内容，换机器也能得到同一个基准。
         if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_OCRACCURACY"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 NSLog("PinSnap ocr accuracy: \(ocrAccuracyProbe())")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -22,7 +63,7 @@ enum SelfTest {
         // 两者对比的就是「预热到底省了多少」这个数，不靠猜。
         if let bench = ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_BENCH"] {
             Task { @MainActor in
-                guard let screen = NSScreen.screens.first else { NSApp.terminate(nil); return }
+                guard let screen = NSScreen.screens.first else { finish(); return }
                 if bench == "2" {
                     let start = CACurrentMediaTime()
                     await service.prewarm()
@@ -33,7 +74,7 @@ enum SelfTest {
                     _ = try? await service.snapshot(screen: screen)
                     NSLog("PinSnap bench: run\(run) \(ScreenCaptureService.ms(since: start))ms cache=\(service.hasWarmCache)")
                 }
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -42,7 +83,7 @@ enum SelfTest {
                 for screen in NSScreen.screens {
                     _ = try? await service.snapshot(screen: screen)
                 }
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -72,7 +113,7 @@ enum SelfTest {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.60) {
                 NSLog("PinSnap loaded frame: \(coordinator.autotestDumpWhole(to: "/tmp/pinsnap-loaded.png"))")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -103,7 +144,7 @@ enum SelfTest {
                 NSLog("PinSnap palette shape: \(coordinator.autotestDumpPalette(text: false, to: "/tmp/pinsnap-palette-shape.png"))")
                 NSLog("PinSnap palette text: \(coordinator.autotestDumpPalette(text: true, to: "/tmp/pinsnap-palette-text.png"))")
                 NSLog("PinSnap editor dump: \(coordinator.autotestDumpEditorRegion(to: "/tmp/pinsnap-editor-render.png"))")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -114,7 +155,7 @@ enum SelfTest {
                 coordinator.autotestSeedAnnotations()
                 NSLog("PinSnap shape export: \(coordinator.autotestExport(to: "/tmp/pinsnap-shape-export.png"))")
                 NSLog("PinSnap shape palette: \(coordinator.autotestDumpPalette(text: false, to: "/tmp/pinsnap-shape-palette.png"))")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -124,7 +165,7 @@ enum SelfTest {
                 NSLog("PinSnap palette shape: \(coordinator.autotestDumpPalette(text: false, to: "/tmp/pinsnap-palette-shape.png"))")
                 NSLog("PinSnap palette text: \(coordinator.autotestDumpPalette(text: true, to: "/tmp/pinsnap-palette-text.png"))")
                 NSLog("PinSnap toolbar dump: \(coordinator.autotestDumpToolbar(to: "/tmp/pinsnap-toolbar-render.png"))")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -135,7 +176,7 @@ enum SelfTest {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
                 NSLog("PinSnap cancel-mid-capture result: editorPresent=\(coordinator.hasEditor)")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -150,7 +191,7 @@ enum SelfTest {
                 NSLog("PinSnap fastdrag after snapshot: phase=\(coordinator.autotestPhaseName) editorPresent=\(coordinator.hasEditor)")
                 NSLog("PinSnap fastdrag dump: \(coordinator.autotestDumpEditorRegion(to: "/tmp/pinsnap-fastdrag.png"))")
                 NSLog("PinSnap fastdrag export: \(coordinator.autotestExport(to: "/tmp/pinsnap-fastdrag-export.png"))")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -160,7 +201,7 @@ enum SelfTest {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
                 NSLog("PinSnap self-test alive after cancel, editorPresent=\(coordinator.hasEditor)")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -184,7 +225,7 @@ enum SelfTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.8) {
                 NSLog("PinSnap self-test alive after pin, pinned=\(coordinator.pinnedCount) memory=\(coordinator.pinnedMemoryBytes) editorPresent=\(coordinator.hasEditor)")
                 if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_HOLD"] != "1" {
-                    NSApp.terminate(nil)
+                    finish()
                 }
             }
             return
@@ -194,7 +235,7 @@ enum SelfTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.5) {
                 NSLog("PinSnap self-test close-all: \(coordinator.autotestCloseAllPins())")
                 NSLog("PinSnap self-test after close-all: pinned=\(coordinator.pinnedCount) memory=\(coordinator.pinnedMemoryBytes)")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -206,7 +247,7 @@ enum SelfTest {
                     NSLog("PinSnap ocr empty dump: \(coordinator.autotestDumpOCRWindow(to: "/tmp/pinsnap-ocr-empty.png"))")
                     NSLog("PinSnap ocr empty copy: \(coordinator.autotestOCRWindowCopy())")
                     NSLog("PinSnap ocr empty close: \(coordinator.autotestCloseOCRWindow())")
-                    NSApp.terminate(nil)
+                    finish()
                 }
             }
             return
@@ -223,7 +264,7 @@ enum SelfTest {
                     NSLog("PinSnap ocr window copy: \(coordinator.autotestOCRWindowCopy())")
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                         NSLog("PinSnap ocr window close: \(coordinator.autotestCloseOCRWindow())")
-                        NSApp.terminate(nil)
+                        finish()
                     }
                 }
             }
@@ -234,7 +275,7 @@ enum SelfTest {
                 NSLog("PinSnap self-test toolbar OCR: \(coordinator.autotestToolbarOCR())")
                 NSLog("PinSnap self-test local OCR: \(coordinator.autotestHistoryOCR())")
                 NSLog("PinSnap self-test OCR index/search: \(coordinator.autotestHistoryOCRIndex())")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -242,7 +283,7 @@ enum SelfTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
                 NSLog("PinSnap self-test history write: \(coordinator.autotestHistoryWrite())")
                 NSLog("PinSnap self-test history clear: \(coordinator.autotestHistoryClear())")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -254,7 +295,7 @@ enum SelfTest {
                 let pasted = NSPasteboard.general.canReadObject(forClasses: [NSImage.self], options: nil)
                 NSLog("PinSnap self-test alive after copy, clipboardImage=\(pasted) editorPresent=\(coordinator.hasEditor)")
                 NSLog("PinSnap self-test history after copy: \(coordinator.autotestHistoryClear())")
-                NSApp.terminate(nil)
+                finish()
             }
             return
         }
@@ -266,8 +307,69 @@ enum SelfTest {
                 return
             }
             NSLog("PinSnap self-test done, editorPresent=\(coordinator.hasEditor)")
-            NSApp.terminate(nil)
+            finish()
         }
+    }
+
+    // MARK: - 设置底座
+
+    private static func settingsProbe() {
+        let prefs = Preferences.shared
+        prefs.resetToDefaults()
+
+        check("defaults.delay", prefs.delaySeconds == 0, detail: "delay=\(prefs.delaySeconds)")
+        check("defaults.autoCopy", prefs.autoCopy == false)
+        check("defaults.autoSave", prefs.autoSave == false)
+        check("defaults.retentionDays", prefs.retentionPolicy.days == 30,
+              detail: "days=\(prefs.retentionPolicy.days)")
+        check("defaults.maxItems", prefs.retentionPolicy.maxItems == 120,
+              detail: "items=\(prefs.retentionPolicy.maxItems)")
+        check("defaults.maxBytes", prefs.retentionPolicy.maxBytes == 512 * 1024 * 1024,
+              detail: "bytes=\(prefs.retentionPolicy.maxBytes)")
+        check("defaults.regionShortcut", prefs.regionShortcut == .regionDefault)
+
+        let spec = ShortcutSpec(keyCode: UInt32(kVK_ANSI_K),
+                                carbonModifiers: UInt32(cmdKey | optionKey))
+        prefs.regionShortcut = spec
+        check("roundtrip.shortcut", prefs.regionShortcut == spec,
+              detail: "got=\(prefs.regionShortcut.displayString)")
+
+        let region = SavedRegion(displayID: 1, x: 12.5, y: 34, width: 200, height: 100)
+        prefs.lastRegion = region
+        check("roundtrip.region", prefs.lastRegion == region)
+
+        var received: String?
+        let token = NotificationCenter.default.addObserver(forName: .pinSnapPreferencesDidChange,
+                                                           object: nil,
+                                                           queue: nil) { note in
+            received = note.object as? String
+        }
+        prefs.delaySeconds = 3
+        NotificationCenter.default.removeObserver(token)
+        check("notification", received == Preferences.Key.delaySeconds.rawValue,
+              detail: "got=\(received ?? "nil")")
+
+        let settings = SettingsWindowController.shared
+        settings.showAndActivate()
+        check("window.tabs", settings.autotestTabCount == 3, detail: "tabs=\(settings.autotestTabCount)")
+        check("window.visible", settings.autotestIsVisible())
+
+        // 先恢复默认再转储，截图才代表用户首次打开设置看到的样子。
+        prefs.resetToDefaults()
+        settings.reload()
+        if let path = ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SETTINGS_DUMP"] {
+            NSLog("PinSnap settings dump: \(settings.autotestDump(to: path))")
+        }
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SETTINGS_PAGES"] == "1" {
+            for page in 0..<settings.autotestTabCount {
+                let path = "/tmp/pinsnap-settings-page-\(page).png"
+                NSLog("PinSnap settings page \(page): \(settings.autotestDump(page: page, to: path))")
+            }
+        }
+        settings.window?.orderOut(nil)
+
+        check("reset.delay", prefs.delaySeconds == 0, detail: "delay=\(prefs.delaySeconds)")
+        NSLog("PinSnap settings probe done")
     }
 
     // MARK: - 中文识别率基准

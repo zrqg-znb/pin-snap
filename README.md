@@ -10,6 +10,7 @@
 - **框选即编辑**：松开鼠标直接进入标注状态；要多截一点或缩小范围时，拖选区四边或四角即可调整
 - **六种标注**：形状（矩形 / 椭圆）、箭头、编号、画笔、文字、马赛克；颜色、粗细、字号在工具栏二级样式栏里直接调
 - **菜单栏常驻**：不占 Dock，点菜单栏的取景框图标即可随时截图
+- **独立设置窗口**：菜单栏或 `⌘,` 打开，按「通用 / 截图 / 历史」分区；快捷键与保留策略会逐步迁入
 - **复制 / 保存 / Pin**：一键进剪贴板、存成 PNG，或者钉在屏幕上对照查看
 - **原样清晰**：按屏幕原生像素抓取，Retina 上也是 1:1，不糊不缩水
 - **Pin 可缩放**：滚轮或触控板捏合，以光标为中心放大缩小
@@ -105,11 +106,18 @@ xattr -dr com.apple.quarantine /Applications/PinSnap.app
 需要 Command Line Tools（不用装完整 Xcode）：
 
 ```bash
-./Scripts/build.sh 1.0.0 1
-./Scripts/package-dmg.sh
+./Scripts/build.sh 1.4.0 1      # 编译，产物在 build/PinSnap.app
+./Scripts/preflight.sh 1.4.0    # 构建 + 自测断言 + 几何回归（发布前必跑）
+./Scripts/package-dmg.sh 1.4.0  # 打包 dmg
 ```
 
-产物在 `build/`。
+打标签与推送走门禁脚本，避免"改完直接 push"：
+
+```bash
+./Scripts/tagpush.sh 1.4.0      # 校验干净树 → 跑 preflight → 打 tag → push
+```
+
+`preflight.sh` 会以非 0 退出码报告失败（20 构建 / 21 断言 / 22 超时 / 23 几何 / 24 签名 / 25 打包），可直接接 CI。
 
 ## 许可证
 

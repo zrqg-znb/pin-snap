@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func showMainWindow(_ sender: Any?) { MainWindowController.shared.showAndActivate() }
     @objc private func showHistory(_ sender: Any?) { historyWindowController.showAndActivate() }
+    @objc private func showSettings(_ sender: Any?) { SettingsWindowController.shared.showAndActivate() }
     @objc private func quit(_ sender: Any?) { NSApp.terminate(nil) }
 
     private func beginRegionCapture(_ sender: Any?) {
@@ -107,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let main = menu.addItem(withTitle: "显示主窗口", action: #selector(showMainWindow(_:)), keyEquivalent: "")
         main.target = self
+        let settings = menu.addItem(withTitle: "设置…", action: #selector(showSettings(_:)), keyEquivalent: "")
+        settings.target = self
         menu.addItem(.separator())
         let quitItem = menu.addItem(withTitle: "退出 PinSnap", action: #selector(quit(_:)), keyEquivalent: "")
         quitItem.target = self
@@ -125,6 +128,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         history.toolTip = "本机截图历史；在顶部搜索框直接检索截图中的文字"
         let closePins = appMenu.addItem(withTitle: "关闭全部贴图", action: #selector(closeAllPins(_:)), keyEquivalent: "")
         closePins.target = self
+        appMenu.addItem(.separator())
+        let settings = appMenu.addItem(withTitle: "设置…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        settings.target = self
         appMenu.addItem(.separator())
         let quitItem = appMenu.addItem(withTitle: "退出 PinSnap", action: #selector(quit(_:)), keyEquivalent: "q")
         quitItem.target = self

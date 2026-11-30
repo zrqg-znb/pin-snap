@@ -64,13 +64,15 @@ private final class MainView: NSView {
 
         let shortcutTitle = NSTextField(labelWithString: "快捷键")
         shortcutTitle.font = .systemFont(ofSize: 15, weight: .semibold)
-        let shortcutInfo = NSTextField(wrappingLabelWithString: "区域截图：Command + Shift + 2\n这是系统级快捷键，不需要“输入监控”权限；若与其他软件冲突，请直接使用上方区域截图按钮。")
+        let shortcutInfo = NSTextField(wrappingLabelWithString: "区域截图：\(Preferences.shared.regionShortcut.displayString)\n这是系统级快捷键，不需要“输入监控”权限；可在“设置…”中查看与调整（录制功能在 1.4.6 提供）。")
         shortcutInfo.textColor = .secondaryLabelColor
         let permissionButton = NSButton(title: "打开屏幕录制设置", target: self, action: #selector(requestScreenPermission(_:)))
         permissionButton.bezelStyle = .rounded
         let refreshButton = NSButton(title: "刷新权限状态", target: self, action: #selector(refreshPermission(_:)))
         refreshButton.bezelStyle = .rounded
-        let permissionButtons = NSStackView(views: [permissionButton, refreshButton])
+        let settingsButton = NSButton(title: "设置…", target: self, action: #selector(openSettings(_:)))
+        settingsButton.bezelStyle = .rounded
+        let permissionButtons = NSStackView(views: [permissionButton, refreshButton, settingsButton])
         permissionButtons.orientation = .horizontal
         permissionButtons.spacing = 8
 
@@ -120,6 +122,8 @@ private final class MainView: NSView {
     }
 
     @objc private func refreshPermission(_ sender: Any?) { updatePermissionStatus() }
+
+    @objc private func openSettings(_ sender: Any?) { SettingsWindowController.shared.showAndActivate() }
 
     private func updatePermissionStatus() {
         permissionStatus.stringValue = "权限状态会在实际截图时由系统验证；如失败，弹窗会显示准确的错误域、错误码和当前应用路径。"
