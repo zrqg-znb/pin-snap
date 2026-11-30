@@ -433,6 +433,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         nextNumber = candidate
     }
     private var sampler: PixelSampler?
+    private var baseSampler: PixelSampler?
     private var textField: NSTextField?
     /// 一个白色面板承载两行：主工具栏（短）+ 二级样式栏（居中、更窄）。
     private let toolbarPanel = NSView()
@@ -502,6 +503,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             baseDrawRect = NSRect(origin: .zero, size: pointSize)
         }
         scale = CGFloat(snapshot.image.width) / max(baseDrawRect.width, 1)
+        baseSampler = PixelSampler(image: snapshot.image)
 
         if let presetSelection {
             selection = presetSelection
@@ -1042,19 +1044,6 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
         }
 
-        let sizeInPixels = pixelSize(for: selection)
-        let label = "\(sizeInPixels.width) × \(sizeInPixels.height) px"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let size = label.size(withAttributes: attributes)
-        var box = NSRect(x: selection.minX, y: selection.minY - size.height - 8, width: size.width + 12, height: size.height + 6)
-        if box.minY < 0 { box.origin.y = selection.minY + 6 }
-        NSColor.systemBlue.setFill()
-        NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
-        label.draw(in: box.insetBy(dx: 6, dy: 3), withAttributes: attributes)
-
         if phase == .selecting {
             let hint = "拖动选择区域，按 Esc 取消"
             let hintAttributes: [NSAttributedString.Key: Any] = [
@@ -1128,42 +1117,52 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     }
 
     private func drawMagnifierInfo(point: NSPoint, box: NSRect) {
-        let metrics = pixelMetrics(at: point)
-        let selectionText: String
-        if selection.width >= 1, selection.height >= 1 {
-            let size = pixelSize(for: selection)
-            selectionText = " · 选区 \(size.width)×\(size.height) px"
-        } else {
-            selectionText = ""
-        }
-        let text = "\(metrics.x), \(metrics.y) px\(selectionText)"
+        let color = sampledColor(at: point)
+        let red = Int((color.redComponent * 255).rounded())
+        let green = Int((color.greenComponent * 255).rounded())
+        let blue = Int((color.blueComponent * 255).rounded())
+        let hex = String(format: "#%02X%02X%02X", red, green, blue)
+        let text = "RGB  \(red), \(green), \(blue)   \(hex)"
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
             .foregroundColor: NSColor.white
         ]
         let size = text.size(withAttributes: attributes)
-        var infoBox = NSRect(x: box.midX - size.width / 2 - 7,
-                             y: box.maxY + 6,
-                             width: size.width + 14,
-                             height: size.height + 6)
-        if infoBox.maxY > bounds.maxY { infoBox.origin.y = box.minY - infoBox.height - 6 }
+        var infoBox = NSRect(x: box.midX - size.width / 2 - 8,
+                             y: box.maxY + 7,
+                             width: size.width + 16,
+                             height: size.height + 8)
+        if infoBox.maxY > bounds.maxY { infoBox.origin.y = box.minY - infoBox.height - 7 }
         infoBox.origin.x = min(max(infoBox.minX, 8), max(bounds.width - infoBox.width - 8, 8))
-        NSColor.black.withAlphaComponent(0.78).setFill()
-        NSBezierPath(roundedRect: infoBox, xRadius: 4, yRadius: 4).fill()
-        text.draw(in: infoBox.insetBy(dx: 7, dy: 3), withAttributes: attributes)
+        NSColor.black.withAlphaComponent(0.84).setFill()
+        NSBezierPath(roundedRect: infoBox, xRadius: 5, yRadius: 5).fill()
+
+        let swatchSide = infoBox.height - 10
+        let swatch = NSRect(x: infoBox.minX + 5, y: infoBox.minY + 5,
+                            width: swatchSide, height: swatchSide)
+        color.setFill()
+        NSBezierPath(roundedRect: swatch, xRadius: 3, yRadius: 3).fill()
+        NSColor.white.withAlphaComponent(0.75).setStroke()
+        let swatchBorder = NSBezierPath(roundedRect: swatch, xRadius: 3, yRadius: 3)
+        swatchBorder.lineWidth = 1
+        swatchBorder.stroke()
+        text.draw(in: NSRect(x: swatch.maxX + 7, y: infoBox.minY + 4,
+                             width: infoBox.width - swatchSide - 17,
+                             height: infoBox.height - 8), withAttributes: attributes)
+    }
+
+    private func sampledColor(at point: NSPoint) -> NSColor {
+        let pixelsPerPointX = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
+        let pixelsPerPointY = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
+        let pixelX = Int(((point.x - baseDrawRect.minX) * pixelsPerPointX).rounded())
+        let pixelY = Int(((point.y - baseDrawRect.minY) * pixelsPerPointY).rounded())
+        return baseSampler?.color(at: pixelX, pixelY: pixelY) ?? .black
     }
 
     private func pixelSize(for rect: NSRect) -> (width: Int, height: Int) {
         let x = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
         let y = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
         return (max(0, Int((rect.width * x).rounded())), max(0, Int((rect.height * y).rounded())))
-    }
-
-    private func pixelMetrics(at point: NSPoint) -> (x: Int, y: Int) {
-        let x = CGFloat(baseCGImage.width) / max(baseDrawRect.width, 1)
-        let y = CGFloat(baseCGImage.height) / max(baseDrawRect.height, 1)
-        return (max(0, Int(((point.x - baseDrawRect.minX) * x).rounded())),
-                max(0, Int(((point.y - baseDrawRect.minY) * y).rounded())))
     }
 
     private func drawNotice() {
@@ -1736,6 +1735,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     /// 抓图晚于遮罩出现：底图到手后原地填充，不重建窗口，用户正在拖的选区不受影响。
     func applySnapshot(_ snapshot: CaptureSnapshot) {
         baseCGImage = snapshot.image
+        baseSampler = PixelSampler(image: snapshot.image)
         let pointSize = snapshot.pointSize
         baseDrawRect = NSRect(origin: .zero, size: pointSize)
         scale = CGFloat(snapshot.image.width) / max(baseDrawRect.width, 1)

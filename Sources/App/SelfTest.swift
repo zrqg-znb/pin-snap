@@ -336,8 +336,26 @@ enum SelfTest {
         let selection = NSRect(x: 180.25, y: 95.5, width: 320.5, height: 210.25)
         let width = Int((selection.width * pointPerPixelX).rounded())
         let height = Int((selection.height * pointPerPixelY).rounded())
-        let ok = px == 752 && py == 676 && width == 962 && height == 631
-        return "point=\(px),\(py) selection=\(width)x\(height) scale=\(pointPerPixelX)x\(pointPerPixelY) ok=\(ok)"
+        let colorOK: Bool
+        if let context = CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+            if let image = context.makeImage(), let sampler = PixelSampler(image: image) {
+                let color = sampler.color(at: 0, pixelY: 0)
+                NSLog("PinSnap 1.4.2 sampler probe: r=\(color.redComponent) g=\(color.greenComponent) b=\(color.blueComponent)")
+                colorOK = color.redComponent > 0.98
+                    && color.greenComponent > 0.98
+                    && color.blueComponent > 0.98
+            } else {
+                colorOK = false
+            }
+        } else {
+            colorOK = false
+        }
+        let ok = px == 752 && py == 676 && width == 962 && height == 631 && colorOK
+        return "point=\(px),\(py) selection=\(width)x\(height) scale=\(pointPerPixelX)x\(pointPerPixelY) colorSampler=\(colorOK) ok=\(ok)"
     }
 
     // MARK: - 设置底座
