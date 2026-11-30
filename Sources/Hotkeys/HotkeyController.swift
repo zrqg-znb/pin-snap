@@ -2,11 +2,14 @@ import Cocoa
 import Carbon
 
 final class HotkeyController {
-    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyRefs: [EventHotKeyRef] = []
     private var eventHandlerRef: EventHandlerRef?
-    private let handler: () -> Void
+    private let handlers: [UInt32: () -> Void]
 
-    init(handler: @escaping () -> Void) { self.handler = handler }
+    init(handlers: [UInt32: () -> Void]) { self.handlers = handlers }
+    convenience init(handler: @escaping () -> Void) {
+        self.init(handlers: [1: handler])
+    }
 
     func registerDefaultShortcut() {
         let eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -24,22 +27,32 @@ final class HotkeyController {
         }
 
         let hotKeyID = EventHotKeyID(signature: 0x50534E50, id: 1)
-        let modifiers = UInt32(cmdKey | shiftKey)
-        let registerStatus = RegisterEventHotKey(UInt32(kVK_ANSI_2), modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
+        register(keyCode: UInt32(kVK_ANSI_2), modifiers: UInt32(cmdKey | shiftKey), id: hotKeyID)
+        let repeatID = EventHotKeyID(signature: 0x50534E50, id: 2)
+        register(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | shiftKey), id: repeatID)
+    }
+
+    private func register(keyCode: UInt32, modifiers: UInt32, id: EventHotKeyID) {
+        var ref: EventHotKeyRef?
+        let registerStatus = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref)
         if registerStatus != noErr {
             NSLog("PinSnap: RegisterEventHotKey failed with status \(registerStatus)")
+        } else if let ref {
+            hotKeyRefs.append(ref)
         }
     }
 
     deinit {
-        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
+        hotKeyRefs.forEach { UnregisterEventHotKey($0) }
         if let eventHandlerRef { RemoveEventHandler(eventHandlerRef) }
     }
 
-    private static let handleHotKey: EventHandlerUPP = { _, _, userData in
-        guard let userData else { return noErr }
+    private static let handleHotKey: EventHandlerUPP = { _, event, userData in
+        guard let userData, let event else { return noErr }
         let controller = Unmanaged<HotkeyController>.fromOpaque(userData).takeUnretainedValue()
-        DispatchQueue.main.async { controller.handler() }
+        var hotKeyID = EventHotKeyID()
+        GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+        DispatchQueue.main.async { controller.handlers[hotKeyID.id]?() }
         return noErr
     }
 }

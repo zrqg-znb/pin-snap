@@ -93,7 +93,12 @@ final class ScreenCaptureService {
         return CaptureSnapshot(image: image,
                                pixelSize: CGSize(width: image.width, height: image.height),
                                screenFrame: info.frame,
-                               scale: info.scale)
+                               scale: info.scale,
+                               source: CaptureSourceMetadata(applicationName: nil,
+                                                             bundleIdentifier: nil,
+                                                             windowTitle: nil,
+                                                             screenName: info.name,
+                                                             displayID: UInt32(info.displayID)))
     }
 
     /// 预热：枚举一次可截内容，再跑一张极小的抓图。
@@ -153,10 +158,16 @@ final class ScreenCaptureService {
         configuration.captureResolution = .best
         configuration.scalesToFit = false
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        let app = window.owningApplication
         return CaptureSnapshot(image: image,
                                pixelSize: CGSize(width: image.width, height: image.height),
                                screenFrame: info.frame,
-                               scale: info.scale)
+                               scale: info.scale,
+                               source: CaptureSourceMetadata(applicationName: app?.applicationName,
+                                                             bundleIdentifier: app?.bundleIdentifier,
+                                                             windowTitle: window.title,
+                                                             screenName: info.name,
+                                                             displayID: UInt32(info.displayID)))
     }
 
     /// 命中缓存就直接用；显示器被插拔过（displayID 对不上）就重新枚举一次。

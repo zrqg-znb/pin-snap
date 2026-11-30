@@ -18,6 +18,7 @@ final class SettingsWindowController: NSWindowController {
     private let shortcutValue = NSTextField(labelWithString: "")
     private let repeatValue = NSTextField(labelWithString: "")
     private let delayValue = NSTextField(labelWithString: "")
+    private let delayControl = NSSegmentedControl(labels: ["关闭", "3 秒", "5 秒", "10 秒"], trackingMode: .selectOne, target: nil, action: nil)
     private let outputValue = NSTextField(labelWithString: "")
     private let retentionValue = NSTextField(labelWithString: "")
     private let footerHint = NSTextField(labelWithString: "")
@@ -76,8 +77,9 @@ final class SettingsWindowController: NSWindowController {
         let prefs = Preferences.shared
         shortcutValue.stringValue = prefs.regionShortcut.displayString
         // 重复区域在 1.4.1 才上线，先别把未生效的组合画成"可用"。
-        repeatValue.stringValue = "未启用"
+        repeatValue.stringValue = Preferences.shared.repeatShortcut.displayString
         delayValue.stringValue = prefs.delaySeconds == 0 ? "关闭" : "\(prefs.delaySeconds) 秒"
+        delayControl.selectedSegment = [0, 3, 5, 10].firstIndex(of: prefs.delaySeconds) ?? 0
         outputValue.stringValue = outputSummary(prefs)
         let policy = prefs.retentionPolicy
         let days = policy.days == 0 ? "永久" : "\(policy.days) 天"
@@ -103,6 +105,9 @@ final class SettingsWindowController: NSWindowController {
 
         segmented.target = self
         segmented.action = #selector(switchPage(_:))
+        delayControl.target = self
+        delayControl.action = #selector(delayChanged(_:))
+        delayControl.segmentStyle = .rounded
         segmented.selectedSegment = 0
         segmented.segmentStyle = .rounded
         segmented.translatesAutoresizingMaskIntoConstraints = false
@@ -115,7 +120,7 @@ final class SettingsWindowController: NSWindowController {
                 sectionTitle("快捷键"),
                 row("区域截图", value: shortcutValue),
                 row("重复上次区域", value: repeatValue),
-                note("重复上次区域与快捷键录制将在 1.4.1 / 1.4.6 提供；当前为默认组合。"),
+                note("重复上次区域已启用，使用 ⌘⇧R；快捷键录制将在 1.4.6 提供。"),
                 sectionDivider(),
                 sectionTitle("关于"),
                 note("PinSnap 常驻菜单栏，不占 Dock。设置项保存在本机，不会上传。")
@@ -123,7 +128,8 @@ final class SettingsWindowController: NSWindowController {
             makePage(rows: [
                 sectionTitle("捕获"),
                 row("延时截图", value: delayValue),
-                note("3 / 5 / 10 秒延时将在 1.4.1 提供。"),
+                delayControl,
+                note("延时期间不显示 PinSnap 遮罩，倒计时结束后抓取当前屏幕；适合下拉菜单与悬浮提示。"),
                 sectionDivider(),
                 sectionTitle("输出"),
                 row("自动复制 / 保存", value: outputValue),
@@ -177,6 +183,13 @@ final class SettingsWindowController: NSWindowController {
             footer.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -20),
             footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14)
         ])
+    }
+
+    @objc private func delayChanged(_ sender: NSSegmentedControl) {
+        let values = [0, 3, 5, 10]
+        guard values.indices.contains(sender.selectedSegment) else { return }
+        Preferences.shared.delaySeconds = values[sender.selectedSegment]
+        reload()
     }
 
     @objc private func switchPage(_ sender: NSSegmentedControl) {

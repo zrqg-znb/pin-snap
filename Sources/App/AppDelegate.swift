@@ -28,7 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         captureCoordinator.onEditorPresented = { [weak self] in self?.hideMainWindowForCapture() }
         captureCoordinator.onEditorClosed = { [weak self] in self?.restoreMainWindowAfterCapture() }
 
-        hotkeyController = HotkeyController { [weak self] in self?.beginRegionCapture(nil) }
+        hotkeyController = HotkeyController(handlers: [
+            1: { [weak self] in self?.beginRegionCapture(nil) },
+            2: { [weak self] in self?.captureCoordinator.beginRepeatRegionCapture() }
+        ])
         hotkeyController?.registerDefaultShortcut()
         MainWindowController.shared.showAndActivate()
         if SelfTest.isEnabled {
@@ -51,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func captureFullScreen(_ sender: Any?) { captureCoordinator.beginFullScreenCapture() }
     @objc private func captureRegion(_ sender: Any?) { beginRegionCapture(sender) }
+    @objc private func captureRepeatRegion(_ sender: Any?) { captureCoordinator.beginRepeatRegionCapture() }
     @objc private func captureWindow(_ sender: Any?) { captureCoordinator.chooseWindowCapture() }
     @objc private func closeAllPins(_ sender: Any?) {
         let closed = pinController.closeAll()
@@ -95,10 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button?.image = NSImage(systemSymbolName: "camera.viewfinder", accessibilityDescription: "PinSnap")
         button?.toolTip = "PinSnap"
         let menu = NSMenu()
-        let region = menu.addItem(withTitle: "区域截图（⌘⇧2）", action: #selector(captureRegion(_:)), keyEquivalent: "")
+        let region = menu.addItem(withTitle: "区域截图（\(Preferences.shared.regionShortcut.displayString)）", action: #selector(captureRegion(_:)), keyEquivalent: "")
         let full = menu.addItem(withTitle: "全屏截图", action: #selector(captureFullScreen(_:)), keyEquivalent: "")
         let window = menu.addItem(withTitle: "窗口截图", action: #selector(captureWindow(_:)), keyEquivalent: "")
-        [region, full, window].forEach { $0.target = self }
+        let repeatRegion = menu.addItem(withTitle: "重复上次区域（\(Preferences.shared.repeatShortcut.displayString)）", action: #selector(captureRepeatRegion(_:)), keyEquivalent: "")
+        [region, full, window, repeatRegion].forEach { $0.target = self }
         menu.addItem(.separator())
         let history = menu.addItem(withTitle: "截图历史与文字搜索…", action: #selector(showHistory(_:)), keyEquivalent: "")
         history.target = self
@@ -123,6 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu(title: "PinSnap")
         let showItem = appMenu.addItem(withTitle: "显示主窗口", action: #selector(showMainWindow(_:)), keyEquivalent: "")
         showItem.target = self
+        let repeatRegion = appMenu.addItem(withTitle: "重复上次区域（⌘⇧R）", action: #selector(captureRepeatRegion(_:)), keyEquivalent: "")
+        repeatRegion.target = self
         let history = appMenu.addItem(withTitle: "截图历史与文字搜索…", action: #selector(showHistory(_:)), keyEquivalent: "")
         history.target = self
         history.toolTip = "本机截图历史；在顶部搜索框直接检索截图中的文字"

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 final class CaptureEditorWindow: NSWindow {
     private let editor: CaptureEditView
     private let onClose: () -> Void
+    var onRegionCommitted: ((NSRect) -> Void)?
 
     init(snapshot: CaptureSnapshot,
          presetSelection: NSRect?,
@@ -29,6 +30,7 @@ final class CaptureEditorWindow: NSWindow {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         contentView = editor
         editor.onFinish = { [weak self] in self?.finish() }
+        editor.onRegionCommitted = { [weak self] rect in self?.onRegionCommitted?(rect) }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -381,6 +383,7 @@ private final class StyleFontButton: StyleChoiceButton {
 
 final class CaptureEditView: NSView, NSTextFieldDelegate {
     var onFinish: (() -> Void)?
+    var onRegionCommitted: ((NSRect) -> Void)?
 
     private enum Phase { case selecting, editing }
 
@@ -1166,6 +1169,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             selection = selection.intersection(baseDrawRect)
             guard !selection.isEmpty else { return }
             enterEditing()
+            onRegionCommitted?(selection)
             return
         }
         if resizingHandle != nil {

@@ -64,7 +64,7 @@ private final class MainView: NSView {
 
         let shortcutTitle = NSTextField(labelWithString: "快捷键")
         shortcutTitle.font = .systemFont(ofSize: 15, weight: .semibold)
-        let shortcutInfo = NSTextField(wrappingLabelWithString: "区域截图：\(Preferences.shared.regionShortcut.displayString)\n这是系统级快捷键，不需要“输入监控”权限；可在“设置…”中查看与调整（录制功能在 1.4.6 提供）。")
+        let shortcutInfo = NSTextField(wrappingLabelWithString: "区域截图：\(Preferences.shared.regionShortcut.displayString)\n重复上次区域：\(Preferences.shared.repeatShortcut.displayString)\n这是系统级快捷键，不需要“输入监控”权限；可在“设置…”中查看与调整（录制功能在 1.4.6 提供）。")
         shortcutInfo.textColor = .secondaryLabelColor
         let permissionButton = NSButton(title: "打开屏幕录制设置", target: self, action: #selector(requestScreenPermission(_:)))
         permissionButton.bezelStyle = .rounded

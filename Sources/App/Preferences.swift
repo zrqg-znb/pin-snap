@@ -155,8 +155,11 @@ final class Preferences {
     // MARK: - 截图
 
     var delaySeconds: Int {
-        get { max(0, defaults.integer(forKey: Key.delaySeconds.rawValue)) }
-        set { set(newValue, for: .delaySeconds) }
+        get {
+            let value = defaults.integer(forKey: Key.delaySeconds.rawValue)
+            return [0, 3, 5, 10].contains(value) ? value : 0
+        }
+        set { set([0, 3, 5, 10].contains(newValue) ? newValue : 0, for: .delaySeconds) }
     }
 
     var lastRegion: SavedRegion? {

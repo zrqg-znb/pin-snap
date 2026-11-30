@@ -24,13 +24,44 @@ final class CaptureCoordinator {
     func beginRegionCapture(on screen: NSScreen? = nil) {
         // 用鼠标所在的屏幕，否则双屏时会在错误的那块屏上出现遮罩。
         guard let target = screen ?? Self.screenUnderMouse() else { return }
-        requestSnapshot(screen: target,
-                        presetSelection: nil,
+        beginRegionCapture(on: target, presetSelection: nil)
+    }
+
+    /// 以最近一次区域为预设选区，仍保留编辑器中的微调能力。
+    func beginRepeatRegionCapture() {
+        guard let saved = Preferences.shared.lastRegion,
+              let target = NSScreen.screens.first(where: { ScreenCaptureService.displayID(of: $0) == saved.displayID })
+                ?? Self.screenUnderMouse() else {
+            NSSound.beep()
+            return
+        }
+        let screenBounds = target.frame.size
+        let rect = NSRect(x: saved.x, y: saved.y, width: saved.width, height: saved.height)
+            .intersection(NSRect(origin: .zero, size: screenBounds))
+        guard rect.width >= 8, rect.height >= 8 else {
+            NSSound.beep()
+            return
+        }
+        beginRegionCapture(on: target, presetSelection: rect)
+    }
+
+    private func beginRegionCapture(on screen: NSScreen, presetSelection: NSRect?) {
+        requestSnapshot(screen: screen,
+                        presetSelection: presetSelection,
                         centeredImage: false,
                         generation: beginNewSession())
     }
 
-    /// 把 ScreenCaptureKit 的冷启动（枚举窗口 + 建立抓图通道，热机 200ms、老机器能到 1s+）
+    /// 用户完成一次区域选择后保存逻辑坐标，供下一次重复区域使用。
+    func rememberRegion(_ rect: NSRect, on screen: NSScreen) {
+        guard rect.width >= 8, rect.height >= 8 else { return }
+        Preferences.shared.lastRegion = SavedRegion(displayID: UInt32(ScreenCaptureService.displayID(of: screen)),
+                                                    x: rect.minX,
+                                                    y: rect.minY,
+                                                    width: rect.width,
+                                                    height: rect.height)
+    }
+
     /// 提前到 App 空闲时完成，用户按快捷键时只剩一次像素抓取。
     func prewarmCapture() {
         Task { [captureService] in
@@ -108,19 +139,25 @@ final class CaptureCoordinator {
                                  generation: Int) {
         guard isCurrentSession(generation) else { return }
         captureState = .capturing(generation)
-        onEditorPresented?()
+        // 延时期间不显示遮罩，也不激活 PinSnap：这样下拉菜单、悬浮提示等仍可展开并被捕获。
+        let delay = max(0, Preferences.shared.delaySeconds)
+        if delay == 0 { onEditorPresented?() }
         // 抓图要 1s+（ScreenCaptureKit 冷启动），这段时间不能是白屏：
         // 先挂上遮罩层立刻接管鼠标，等底图回来再原地填充。
         // 窗口截图（centeredImage）没有可预设的整屏坐标，保持抓完再弹出。
-        if !centeredImage {
+        if !centeredImage && delay == 0 {
             let scale = max(screen.backingScaleFactor, 1)
             let placeholder = CaptureSnapshot(
                 image: CGImageMini.placeholder,
                 pixelSize: CGSize(width: screen.frame.width * scale,
                                   height: screen.frame.height * scale),
                 screenFrame: screen.frame,
-                scale: scale
-            )
+                scale: scale,
+                source: CaptureSourceMetadata(applicationName: nil,
+                                              bundleIdentifier: nil,
+                                              windowTitle: nil,
+                                              screenName: screen.localizedName,
+                                              displayID: UInt32(ScreenCaptureService.displayID(of: screen))))
             presentEditor(snapshot: placeholder,
                           presetSelection: presetSelection,
                           centeredImage: false,
@@ -128,24 +165,26 @@ final class CaptureCoordinator {
         }
         Task { [weak self] in
             guard let self else { return }
-            // 旧实现在这里等 120ms「让主窗口离开屏幕」，但那点延迟靠 SCK 的
-            // excludingApplications 已经兜住了（PinSnap 的所有窗口都不会进底图），
-            // 只留一小段让窗口事务落定，剩下的时间全交给抓图本身。
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            // 延时期间不显示遮罩，让菜单和悬浮提示保持可见；倒计时结束后才排除 PinSnap 自身窗口并抓图。
+            let wait = max(20, delay * 1000)
+            try? await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000)
+            guard self.isCurrentSession(generation) else { return }
+            await MainActor.run {
+                guard self.isCurrentSession(generation) else { return }
+                self.onEditorPresented?()
+            }
             do {
-                let snapshot = try await captureService.snapshot(screen: screen)
+                let snapshot = try await self.captureService.snapshot(screen: screen)
                 NSLog("PinSnap: snapshot ok \(snapshot.pixelSize)")
                 await MainActor.run {
-                    // 用户在底图回来前按了 Esc（或又发起了一次截图）：这张图作废，
-                    // 否则会凭空弹出一个已经取消掉的遮罩。
-                    guard generation == self.captureGeneration else {
-                        NSLog("PinSnap: snapshot discarded (generation \(generation) != \(self.captureGeneration))")
+                    guard self.isCurrentSession(generation) else {
+                        NSLog("PinSnap: snapshot discarded generation=\(generation)")
                         return
                     }
                     if let window = self.editorWindow {
                         window.applySnapshot(snapshot)
                         self.captureState = .editing(generation)
-                    } else if centeredImage {
+                    } else {
                         self.presentEditor(snapshot: snapshot,
                                            presetSelection: presetSelection,
                                            centeredImage: centeredImage,
@@ -155,17 +194,15 @@ final class CaptureCoordinator {
             } catch {
                 NSLog("PinSnap: snapshot failed \(error)")
                 await MainActor.run {
-                    // 占位遮罩已经挂出来了，失败必须收掉，否则会留下一块灰屏。
                     guard self.isCurrentSession(generation) else { return }
-                    if let window = self.editorWindow {
-                        window.closeSilently()
-                    }
+                    self.editorWindow?.closeSilently()
                     self.finishSession(generation: generation)
                     self.showCaptureError(error)
                 }
             }
         }
     }
+
 
     private func presentEditor(snapshot: CaptureSnapshot,
                                presetSelection: NSRect?,
@@ -180,6 +217,10 @@ final class CaptureCoordinator {
                                          historyStore: historyStore,
                                          centeredImage: centeredImage) { [weak self] in
             self?.editorClosed(generation: generation)
+        }
+        window.onRegionCommitted = { [weak self, weak window] rect in
+            guard let self, let window, let screen = window.screen else { return }
+            self.rememberRegion(rect, on: screen)
         }
         let builtAt = CACurrentMediaTime()
         editorWindow = window
