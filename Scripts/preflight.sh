@@ -78,6 +78,9 @@ run_case cancel      'cancel-mid-capture result: editorPresent=false' 25 0 PINSN
 
 # 1.4.0 起：设置底座
 run_case settings    'check: reset.delay PASS'           20 0 PINSNAP_AUTOTEST_SETTINGS=1
+# 1.4.2：取色放大镜的像素采样纯逻辑回归，不触发额外屏幕遮罩。
+run_case color-sampler '1.4.2 pixel mapping:.*colorSampler=true ok=true' 20 0 PINSNAP_AUTOTEST_142=1
+
 # 负向自证：严格模式必须把失败翻成退出码 2，否则门禁形同虚设。
 run_case negative    'negative-control FAIL'             15 2 PINSNAP_AUTOTEST_SELFTEST_NEGATIVE=1
 
