@@ -2,6 +2,7 @@ import Cocoa
 
 enum AnnotationTool: Int, CaseIterable {
     case shape
+    case line
     case arrow
     case number
     case pen
@@ -11,6 +12,7 @@ enum AnnotationTool: Int, CaseIterable {
     var title: String {
         switch self {
         case .shape: return "形状"
+        case .line: return "直线"
         case .arrow: return "箭头"
         case .number: return "编号"
         case .pen: return "画笔"
@@ -23,6 +25,7 @@ enum AnnotationTool: Int, CaseIterable {
     var symbol: String {
         switch self {
         case .shape: return "square.on.circle"
+        case .line: return "line.diagonal"
         case .arrow: return "arrow.up.right"
         case .number: return "1.circle"
         case .pen: return "pencil.tip"
@@ -55,6 +58,7 @@ enum ShapeKind: Int, CaseIterable {
 
 enum AnnotationKind {
     case shape(ShapeKind)
+    case line
     case arrow
     case number(Int)
     case pen
@@ -131,6 +135,12 @@ enum AnnotationRenderer {
             annotation.color.setStroke()
             shapePath(shape, in: rect, lineWidth: annotation.lineWidth).stroke()
 
+        case .line:
+            drawLine(from: NSPoint(x: annotation.start.x + offset.x, y: annotation.start.y + offset.y),
+                     to: NSPoint(x: annotation.end.x + offset.x, y: annotation.end.y + offset.y),
+                     color: annotation.color,
+                     lineWidth: annotation.lineWidth)
+
         case .arrow:
             drawArrow(from: NSPoint(x: annotation.start.x + offset.x, y: annotation.start.y + offset.y),
                       to: NSPoint(x: annotation.end.x + offset.x, y: annotation.end.y + offset.y),
@@ -186,6 +196,24 @@ enum AnnotationRenderer {
         path.lineWidth = lineWidth
         path.lineJoinStyle = .round
         return path
+    }
+
+    /// 普通直线的几何路径。预览、最终导出和自测共用这一份几何。
+    static func linePath(from start: NSPoint, to end: NSPoint, lineWidth: CGFloat) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.lineWidth = lineWidth
+        path.lineCapStyle = .round
+        path.move(to: start)
+        path.line(to: end)
+        return path
+    }
+
+    /// 普通直线，预览与最终导出共用同一套线帽、线宽和颜色。
+    static func drawLine(from start: NSPoint, to end: NSPoint, color: NSColor, lineWidth: CGFloat) {
+        guard hypot(end.x - start.x, end.y - start.y) > 0.5 else { return }
+        let path = linePath(from: start, to: end, lineWidth: lineWidth)
+        color.setStroke()
+        path.stroke()
     }
 
     /// 从起点指向终点的箭头：轴线 + 两侧箭羽，颜色与线宽跟随当前标注样式。

@@ -339,6 +339,8 @@ final class CaptureCoordinator {
 
     func autotestShapeGeometry() -> String { editorWindow?.autotestShapeGeometry() ?? "no-editor" }
 
+    func autotestLineGeometry() -> String { editorWindow?.autotestLineGeometry() ?? "no-editor" }
+
     func autotestShapeToolbar() -> String { editorWindow?.autotestShapeToolbar() ?? "no-editor" }
 
     func beginRegionCaptureForTest(_ rect: NSRect, screenIndex: Int = 0) {

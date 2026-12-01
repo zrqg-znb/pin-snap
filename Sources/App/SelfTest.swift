@@ -158,6 +158,15 @@ enum SelfTest {
             }
             return
         }
+        if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_LINE"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                let result = coordinator.autotestLineGeometry()
+                NSLog("PinSnap line geometry: \(result)")
+                check("line.geometry", result.hasSuffix("ok=true"), detail: result)
+                finish()
+            }
+            return
+        }
         if ProcessInfo.processInfo.environment["PINSNAP_AUTOTEST_SHAPE"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
                 NSLog("PinSnap shape geometry: \(coordinator.autotestShapeGeometry())")

@@ -103,6 +103,8 @@ final class CaptureEditorWindow: NSWindow {
 
     func autotestShapeGeometry() -> String { editor.autotestShapeGeometry() }
 
+    func autotestLineGeometry() -> String { editor.autotestLineGeometry() }
+
     func autotestShapeToolbar() -> String { editor.autotestShapeToolbar() }
 
     func dumpViewBitmap(to path: String) -> String { return editor.dumpSelectionView(to: path) }
@@ -420,6 +422,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     private var shapeKind: ShapeKind = .rectangle
     private var activePoints: [NSPoint] = []
     private var draftRect: NSRect?
+    private var draftLine: (start: NSPoint, end: NSPoint)?
     private var draftArrow: (start: NSPoint, end: NSPoint)?
     private var nextNumber = 1
 
@@ -1005,6 +1008,11 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                 AnnotationRenderer.shapePath(previewShape, in: rect, lineWidth: annotationLineWidth).stroke()
             }
         }
+        if let draftLine {
+            AnnotationRenderer.drawLine(from: draftLine.start, to: draftLine.end,
+                                        color: annotationColor,
+                                        lineWidth: annotationLineWidth)
+        }
         if let draftArrow {
             AnnotationRenderer.drawArrow(from: draftArrow.start, to: draftArrow.end,
                                          color: annotationColor,
@@ -1240,6 +1248,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         case .shape, .mosaic:
             startPoint = point
             draftRect = NSRect(origin: point, size: .zero)
+        case .line:
+            startPoint = point
+            draftLine = (point, point)
         case .arrow:
             startPoint = point
             draftArrow = (point, point)
@@ -1281,6 +1292,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             }
             draftRect = NSRect(x: min(startPoint.x, corner.x), y: min(startPoint.y, corner.y),
                                width: abs(corner.x - startPoint.x), height: abs(corner.y - startPoint.y))
+            needsDisplay = true
+        case .line:
+            guard let startPoint else { return }
+            draftLine = (startPoint, point)
             needsDisplay = true
         case .arrow:
             guard let startPoint else { return }
@@ -1336,6 +1351,15 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                 redoStack.removeAll()
             }
             draftRect = nil
+            startPoint = nil
+        case .line:
+            if let line = draftLine, hypot(line.end.x - line.start.x, line.end.y - line.start.y) > 3 {
+                annotations.append(Annotation(kind: .line, start: line.start, end: line.end,
+                                              points: [], color: annotationColor,
+                                              lineWidth: annotationLineWidth))
+                redoStack.removeAll()
+            }
+            draftLine = nil
             startPoint = nil
         case .arrow:
             if let arrow = draftArrow, hypot(arrow.end.x - arrow.start.x, arrow.end.y - arrow.start.y) > 6 {
@@ -1619,6 +1643,17 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         let dy = abs(frameBefore.minY - frameAfter.minY)
         return "inline=true sameFrame=\(frameBefore == frameAfter) "
             + "posDelta=(\(Int(dx)),\(Int(dy))) stable=\(frameBefore == frameAfter && dx < 0.5 && dy < 0.5)"
+    }
+
+    /// 自测：直线几何必须是一条可渲染的路径，且线宽沿用当前样式。
+    func autotestLineGeometry() -> String {
+        let start = NSPoint(x: 40, y: 60)
+        let end = NSPoint(x: 240, y: 180)
+        let path = AnnotationRenderer.linePath(from: start, to: end, lineWidth: 4)
+        let ok = path.lineWidth == 4
+            && abs(path.bounds.width - 200) < 0.5
+            && abs(path.bounds.height - 120) < 0.5
+        return "lineWidth=\(Int(path.lineWidth)) elements=\(path.elementCount) ok=\(ok)"
     }
 
     /// 自测：矩形与椭圆必须是两种真实几何，不能是同一个矩形换个名字。
