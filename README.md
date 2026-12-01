@@ -111,10 +111,23 @@ xattr -dr com.apple.quarantine /Applications/PinSnap.app
 ./Scripts/package-dmg.sh 1.4.0  # 打包 dmg
 ```
 
-打标签与推送走门禁脚本，避免"改完直接 push"：
+打标签与推送走门禁脚本，避免“改完直接 push”：
 
 ```bash
 ./Scripts/tagpush.sh 1.4.0      # 校验干净树 → 跑 preflight → 打 tag → push
+```
+
+开发流程的强制规则见 [`docs/开发与发布规范.md`](docs/开发与发布规范.md)：每个新版本必须先安装到 `/Applications/PinSnap.app`，由用户手动测试并明确确认后，才允许 push、打 tag 或创建 Release。安装可执行：
+
+```bash
+./Scripts/build.sh 1.4.3 1
+PINSNAP_INSTALL_CONFIRM=YES ./Scripts/install-to-applications.sh 1.4.3 1
+```
+
+手动确认后才能发布：
+
+```bash
+PINSNAP_MANUAL_CONFIRM=YES PINSNAP_MANUAL_TEST=PASS ./Scripts/tagpush.sh 1.4.3
 ```
 
 `preflight.sh` 会以非 0 退出码报告失败（20 构建 / 21 断言 / 22 超时 / 23 几何 / 24 签名 / 25 打包），可直接接 CI。

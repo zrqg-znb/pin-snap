@@ -12,7 +12,21 @@
 #   14 app 内版本与 tag 不一致
 #   15 push 失败
 #   16 版本格式不对
+#   17 缺少用户手动验证确认
 set -euo pipefail
+
+# 强制发布门禁：自动化通过不等于用户手动验证通过。
+# 只有用户明确确认后，才允许继续到任何 push/tag 操作。
+if [[ "${PINSNAP_MANUAL_CONFIRM:-}" != "YES" || "${PINSNAP_MANUAL_TEST:-}" != "PASS" ]]; then
+  echo "✗ 未推送：必须先完成 /Applications/PinSnap.app 手动测试，并设置："
+  echo "  PINSNAP_MANUAL_CONFIRM=YES PINSNAP_MANUAL_TEST=PASS"
+  exit 17
+fi
+
+if [[ ! -d /Applications/PinSnap.app ]]; then
+  echo "✗ 未推送：/Applications/PinSnap.app 不存在，必须先安装供用户手动测试"
+  exit 17
+fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:?用法: Scripts/tagpush.sh 1.4.2}"
