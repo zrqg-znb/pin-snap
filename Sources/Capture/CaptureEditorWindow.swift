@@ -1122,33 +1122,42 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         let green = Int((color.greenComponent * 255).rounded())
         let blue = Int((color.blueComponent * 255).rounded())
         let hex = String(format: "#%02X%02X%02X", red, green, blue)
-        let text = "RGB  \(red), \(green), \(blue)   \(hex)"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+        let rgb = "RGB  \(red), \(green), \(blue)"
+        let hexAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold),
             .foregroundColor: NSColor.white
         ]
-        let size = text.size(withAttributes: attributes)
-        var infoBox = NSRect(x: box.midX - size.width / 2 - 8,
+        let rgbAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.82)
+        ]
+        let hexSize = hex.size(withAttributes: hexAttributes)
+        let rgbSize = rgb.size(withAttributes: rgbAttributes)
+        let contentWidth = max(hexSize.width, rgbSize.width)
+        let infoBox = NSRect(x: box.midX - contentWidth / 2 - 31,
                              y: box.maxY + 7,
-                             width: size.width + 16,
-                             height: size.height + 8)
-        if infoBox.maxY > bounds.maxY { infoBox.origin.y = box.minY - infoBox.height - 7 }
-        infoBox.origin.x = min(max(infoBox.minX, 8), max(bounds.width - infoBox.width - 8, 8))
+                             width: contentWidth + 47,
+                             height: 47)
+        var adjustedBox = infoBox
+        if adjustedBox.maxY > bounds.maxY { adjustedBox.origin.y = box.minY - adjustedBox.height - 7 }
+        adjustedBox.origin.x = min(max(adjustedBox.minX, 8), max(bounds.width - adjustedBox.width - 8, 8))
         NSColor.black.withAlphaComponent(0.84).setFill()
-        NSBezierPath(roundedRect: infoBox, xRadius: 5, yRadius: 5).fill()
+        NSBezierPath(roundedRect: adjustedBox, xRadius: 5, yRadius: 5).fill()
 
-        let swatchSide = infoBox.height - 10
-        let swatch = NSRect(x: infoBox.minX + 5, y: infoBox.minY + 5,
+        let swatchSide: CGFloat = 30
+        let swatch = NSRect(x: adjustedBox.minX + 7, y: adjustedBox.midY - swatchSide / 2,
                             width: swatchSide, height: swatchSide)
         color.setFill()
-        NSBezierPath(roundedRect: swatch, xRadius: 3, yRadius: 3).fill()
+        NSBezierPath(roundedRect: swatch, xRadius: 4, yRadius: 4).fill()
         NSColor.white.withAlphaComponent(0.75).setStroke()
-        let swatchBorder = NSBezierPath(roundedRect: swatch, xRadius: 3, yRadius: 3)
+        let swatchBorder = NSBezierPath(roundedRect: swatch, xRadius: 4, yRadius: 4)
         swatchBorder.lineWidth = 1
         swatchBorder.stroke()
-        text.draw(in: NSRect(x: swatch.maxX + 7, y: infoBox.minY + 4,
-                             width: infoBox.width - swatchSide - 17,
-                             height: infoBox.height - 8), withAttributes: attributes)
+
+        hex.draw(at: NSPoint(x: swatch.maxX + 9, y: adjustedBox.maxY - hexSize.height - 7),
+                 withAttributes: hexAttributes)
+        rgb.draw(at: NSPoint(x: swatch.maxX + 9, y: adjustedBox.minY + 7),
+                 withAttributes: rgbAttributes)
     }
 
     private func sampledColor(at point: NSPoint) -> NSColor {
@@ -1201,7 +1210,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if phase == .selecting {
-            magnifierPoint = point
+            magnifierPoint = nil
             startPoint = point
             selection = NSRect(origin: point, size: .zero)
             needsDisplay = true
@@ -1241,6 +1250,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         let point = convert(event.locationInWindow, from: nil)
         if phase == .selecting {
             guard let startPoint else { return }
+            magnifierPoint = nil
             selection = NSRect(x: min(startPoint.x, point.x), y: min(startPoint.y, point.y),
                                width: abs(point.x - startPoint.x), height: abs(point.y - startPoint.y))
             needsDisplay = true
