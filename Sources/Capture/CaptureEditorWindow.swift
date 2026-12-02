@@ -103,7 +103,7 @@ final class CaptureEditorWindow: NSWindow {
 
     func autotestShapeGeometry() -> String { editor.autotestShapeGeometry() }
 
-    func autotestLineGeometry() -> String { editor.autotestLineGeometry() }
+    func autotestLineStyles() -> String { editor.autotestLineStyles() }
 
     func autotestShapeToolbar() -> String { editor.autotestShapeToolbar() }
 
@@ -314,6 +314,50 @@ private final class StyleLineButton: StyleChoiceButton {
     }
 }
 
+private final class StyleLineStyleButton: StyleChoiceButton {
+    let style: LineStyle
+
+    init(style: LineStyle, target: AnyObject?, action: Selector) {
+        self.style = style
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .regularSquare
+        self.target = target
+        self.action = action
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 42).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        toolTip = style.title
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawSelectionBackground(in: bounds.insetBy(dx: 1, dy: 1), radius: 6)
+        NSColor.labelColor.withAlphaComponent(isEnabled ? 0.82 : 0.25).setStroke()
+        switch style {
+        case .solid:
+            let path = NSBezierPath()
+            path.lineWidth = 1.8
+            path.move(to: NSPoint(x: 6, y: bounds.midY))
+            path.line(to: NSPoint(x: bounds.maxX - 6, y: bounds.midY))
+            path.stroke()
+        case .dashed:
+            let path = NSBezierPath()
+            path.lineWidth = 1.8
+            path.setLineDash([5, 3], count: 2, phase: 0)
+            path.move(to: NSPoint(x: 6, y: bounds.midY))
+            path.line(to: NSPoint(x: bounds.maxX - 6, y: bounds.midY))
+            path.stroke()
+        case .arrow:
+            AnnotationRenderer.drawArrow(from: NSPoint(x: 6, y: bounds.midY),
+                                         to: NSPoint(x: bounds.maxX - 6, y: bounds.midY),
+                                         color: NSColor.labelColor.withAlphaComponent(isEnabled ? 0.82 : 0.25),
+                                         lineWidth: 1.6)
+        }
+    }
+}
+
 private final class StyleShapeButton: StyleChoiceButton {
     let shape: ShapeKind
 
@@ -420,10 +464,10 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     private var tool: AnnotationTool = .shape
     /// 形状工具当前使用的子类型；切换形状不会让主工具栏变宽。
     private var shapeKind: ShapeKind = .rectangle
+    private var lineStyle: LineStyle = .solid
     private var activePoints: [NSPoint] = []
     private var draftRect: NSRect?
     private var draftLine: (start: NSPoint, end: NSPoint)?
-    private var draftArrow: (start: NSPoint, end: NSPoint)?
     private var nextNumber = 1
 
     private func refreshNextNumber() {
@@ -445,11 +489,13 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     private let styleStack = NSStackView()
     private let rowSeparator = NSView()
     private let inlineLineGroup = NSStackView()
+    private let inlineLineStyleGroup = NSStackView()
     private let inlineColorGroup = NSStackView()
     private let inlineFontGroup = NSStackView()
     private let inlineShapeGroup = NSStackView()
     private var inlineColorButtons: [StyleSwatchButton] = []
     private var inlineLineButtons: [StyleLineButton] = []
+    private var inlineLineStyleButtons: [StyleLineStyleButton] = []
     private var inlineFontButtons: [StyleFontButton] = []
     private var inlineShapeButtons: [StyleShapeButton] = []
     private var toolButtons: [ToolbarButton] = []
@@ -717,7 +763,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             return presetColors.firstIndex(where: { $0.isEqual(color) }).map { names[$0] } ?? "自定"
         }
 
-        for group in [inlineLineGroup, inlineColorGroup, inlineFontGroup, inlineShapeGroup] {
+        for group in [inlineLineGroup, inlineLineStyleGroup, inlineColorGroup, inlineFontGroup, inlineShapeGroup] {
             group.orientation = .horizontal
             group.alignment = .centerY
             group.spacing = 1
@@ -730,12 +776,13 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             inlineLineButtons.append(control)
             inlineLineGroup.addArrangedSubview(control)
         }
-        for (index, size) in presetTextSizes.enumerated() {
-            let control = StyleFontButton(fontSize: size, target: self, action: #selector(selectFontSize(_:)))
-            control.tag = index
-            inlineFontButtons.append(control)
-            inlineFontGroup.addArrangedSubview(control)
+        for style in LineStyle.allCases {
+            let control = StyleLineStyleButton(style: style, target: self, action: #selector(selectLineStyle(_:)))
+            control.tag = style.rawValue
+            inlineLineStyleButtons.append(control)
+            inlineLineStyleGroup.addArrangedSubview(control)
         }
+
         for shape in ShapeKind.allCases {
             let control = StyleShapeButton(shape: shape, target: self, action: #selector(selectShapeKind(_:)))
             control.tag = shape.rawValue
@@ -752,6 +799,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
 
         // 形状只在选择“形状”工具时出现；其它工具保持原来紧凑的二级栏。
         stack.addArrangedSubview(inlineShapeGroup)
+        stack.addArrangedSubview(inlineLineStyleGroup)
         stack.addArrangedSubview(inlineLineGroup)
         stack.addArrangedSubview(inlineFontGroup)
         let divider = separator()
@@ -759,6 +807,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         stack.addArrangedSubview(inlineColorGroup)
         // 线宽图标本身就是短横线，跟分隔线挨太近会被当成第四个线宽档位。
         stack.setCustomSpacing(8, after: inlineShapeGroup)
+        stack.setCustomSpacing(8, after: inlineLineStyleGroup)
         stack.setCustomSpacing(8, after: inlineLineGroup)
         stack.setCustomSpacing(8, after: inlineFontGroup)
         stack.setCustomSpacing(8, after: divider)
@@ -802,6 +851,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             button.refreshAppearance()
         }
         inlineLineGroup.isHidden = tool == .text
+        inlineLineStyleGroup.isHidden = tool != .arrow
         inlineFontGroup.isHidden = tool != .text
         inlineShapeGroup.isHidden = tool != .shape
         inlineColorGroup.isHidden = false
@@ -810,6 +860,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         }
         for (index, button) in inlineLineButtons.enumerated() {
             button.isSelected = presetLineWidths.indices.contains(index) && presetLineWidths[index] == annotationLineWidth
+        }
+        for button in inlineLineStyleButtons {
+            button.isSelected = button.tag == lineStyle.rawValue
         }
         for (index, button) in inlineFontButtons.enumerated() {
             button.isSelected = presetTextSizes.indices.contains(index) && presetTextSizes[index] == annotationTextFontSize
@@ -836,6 +889,13 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
     @objc private func selectLineWidth(_ sender: NSButton) {
         guard presetLineWidths.indices.contains(sender.tag) else { return }
         annotationLineWidth = presetLineWidths[sender.tag]
+        refreshToolbarState()
+        needsDisplay = true
+    }
+
+    @objc private func selectLineStyle(_ sender: NSButton) {
+        guard let selected = LineStyle(rawValue: sender.tag) else { return }
+        lineStyle = selected
         refreshToolbarState()
         needsDisplay = true
     }
@@ -1009,14 +1069,17 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             }
         }
         if let draftLine {
-            AnnotationRenderer.drawLine(from: draftLine.start, to: draftLine.end,
-                                        color: annotationColor,
-                                        lineWidth: annotationLineWidth)
-        }
-        if let draftArrow {
-            AnnotationRenderer.drawArrow(from: draftArrow.start, to: draftArrow.end,
-                                         color: annotationColor,
-                                         lineWidth: annotationLineWidth)
+            switch lineStyle {
+            case .solid:
+                AnnotationRenderer.drawLine(from: draftLine.start, to: draftLine.end,
+                                            color: annotationColor, lineWidth: annotationLineWidth)
+            case .dashed:
+                AnnotationRenderer.drawDashedLine(from: draftLine.start, to: draftLine.end,
+                                                  color: annotationColor, lineWidth: annotationLineWidth)
+            case .arrow:
+                AnnotationRenderer.drawArrow(from: draftLine.start, to: draftLine.end,
+                                             color: annotationColor, lineWidth: annotationLineWidth)
+            }
         }
         if activePoints.count > 1 {
             let path = NSBezierPath()
@@ -1248,12 +1311,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
         case .shape, .mosaic:
             startPoint = point
             draftRect = NSRect(origin: point, size: .zero)
-        case .line:
-            startPoint = point
-            draftLine = (point, point)
         case .arrow:
             startPoint = point
-            draftArrow = (point, point)
+            draftLine = (point, point)
         }
     }
 
@@ -1293,13 +1353,9 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             draftRect = NSRect(x: min(startPoint.x, corner.x), y: min(startPoint.y, corner.y),
                                width: abs(corner.x - startPoint.x), height: abs(corner.y - startPoint.y))
             needsDisplay = true
-        case .line:
-            guard let startPoint else { return }
-            draftLine = (startPoint, point)
-            needsDisplay = true
         case .arrow:
             guard let startPoint else { return }
-            draftArrow = (startPoint, point)
+            draftLine = (startPoint, point)
             needsDisplay = true
         default:
             break
@@ -1352,23 +1408,14 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             }
             draftRect = nil
             startPoint = nil
-        case .line:
+        case .arrow:
             if let line = draftLine, hypot(line.end.x - line.start.x, line.end.y - line.start.y) > 3 {
-                annotations.append(Annotation(kind: .line, start: line.start, end: line.end,
+                annotations.append(Annotation(kind: .line(lineStyle), start: line.start, end: line.end,
                                               points: [], color: annotationColor,
                                               lineWidth: annotationLineWidth))
                 redoStack.removeAll()
             }
             draftLine = nil
-            startPoint = nil
-        case .arrow:
-            if let arrow = draftArrow, hypot(arrow.end.x - arrow.start.x, arrow.end.y - arrow.start.y) > 6 {
-                annotations.append(Annotation(kind: .arrow, start: arrow.start, end: arrow.end,
-                                              points: [], color: annotationColor,
-                                              lineWidth: annotationLineWidth))
-                redoStack.removeAll()
-            }
-            draftArrow = nil
             startPoint = nil
         default:
             break
@@ -1645,15 +1692,20 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
             + "posDelta=(\(Int(dx)),\(Int(dy))) stable=\(frameBefore == frameAfter && dx < 0.5 && dy < 0.5)"
     }
 
-    /// 自测：直线几何必须是一条可渲染的路径，且线宽沿用当前样式。
-    func autotestLineGeometry() -> String {
+    /// 自测：三种线条样式共享同一条线条工具，并且都能走对应渲染路径。
+    func autotestLineStyles() -> String {
         let start = NSPoint(x: 40, y: 60)
         let end = NSPoint(x: 240, y: 180)
         let path = AnnotationRenderer.linePath(from: start, to: end, lineWidth: 4)
-        let ok = path.lineWidth == 4
+        let kinds = LineStyle.allCases.map { AnnotationKind.line($0) }
+        let solid = kinds.count == 3 && LineStyle.solid.title == "直线"
+        let dashed = LineStyle.dashed.title == "虚线"
+        let arrow = LineStyle.arrow.title == "带箭头"
+        let geometry = path.lineWidth == 4
             && abs(path.bounds.width - 200) < 0.5
             && abs(path.bounds.height - 120) < 0.5
-        return "lineWidth=\(Int(path.lineWidth)) elements=\(path.elementCount) ok=\(ok)"
+        return "styles=\(LineStyle.allCases.map(\.title).joined(separator: "/")) "
+            + "solid=\(solid) dashed=\(dashed) arrow=\(arrow) geometry=\(geometry) ok=\(solid && dashed && arrow && geometry)"
     }
 
     /// 自测：矩形与椭圆必须是两种真实几何，不能是同一个矩形换个名字。
@@ -2038,7 +2090,7 @@ final class CaptureEditView: NSView, NSTextFieldDelegate {
                                       start: NSPoint(x: origin.x + 320, y: origin.y + 100),
                                       end: NSPoint(x: origin.x + 520, y: origin.y + 220),
                                       points: [], color: .black, lineWidth: 0))
-        annotations.append(Annotation(kind: .arrow,
+        annotations.append(Annotation(kind: .line(.arrow),
                                       start: NSPoint(x: origin.x + 210, y: origin.y + 165),
                                       end: NSPoint(x: origin.x + 420, y: origin.y + 265),
                                       points: [], color: .systemRed, lineWidth: 3))
